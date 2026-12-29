@@ -144,14 +144,29 @@ func readMuse() throws -> [Quota] {
                   remaining: max(0, min(1, 1 - used / 100)), reset: reset)]
 }
 
-let readers: [(String, () throws -> [Quota])] = [
-    ("Claude", readClaude), ("Antigravity", readAntigravity), ("Copilot", readCopilot), ("Muse", readMuse),
+struct Provider {
+    let id: String, name: String, app: String
+    let read: () throws -> [Quota]
+}
+
+let allProviders = [
+    Provider(id: "claude", name: "Claude", app: "Claude", read: readClaude),
+    Provider(id: "antigravity", name: "Antigravity", app: "Antigravity", read: readAntigravity),
+    Provider(id: "copilot", name: "Copilot", app: "GitHub Copilot", read: readCopilot),
+    Provider(id: "muse", name: "Muse", app: "Muse", read: readMuse),
 ]
 
+/// `defaults write local.fuel providers -array claude copilot` escolhe o que aparece. Sem isso, aparecem todos.
+let providers: [Provider] = {
+    let ids = UserDefaults.standard.stringArray(forKey: "providers") ?? []
+    let chosen = allProviders.filter { ids.contains($0.id) }
+    return chosen.isEmpty ? allProviders : chosen
+}()
+
 func read(_ i: Int) -> Service {
-    var s = Service(name: readers[i].0)
+    var s = Service(name: providers[i].name)
     do {
-        s.quotas = try readers[i].1()
+        s.quotas = try providers[i].read()
         if s.quotas.isEmpty { s.error = "Nenhum limite informado" }
     } catch {
         s.error = (error as? ReadError)?.message ?? "Falha ao consultar"
@@ -167,7 +182,7 @@ func until(_ d: Date) -> String {
 
 // MARK: - Interface
 
-let tabSize = NSSize(width: 14, height: 113)
+let tabSize = NSSize(width: 14, height: 13 + 25 * CGFloat(providers.count))
 let cardWidth: CGFloat = 268
 
 /// Desenha o conteúdo uma vez; depois a animação só move a imagem pronta.
@@ -234,7 +249,7 @@ final class EdgeView: NSView {
         CATransaction.commit()
     }
 
-    var services = readers.map { Service(name: $0.0) } { didSet { redraw() } }
+    var services = providers.map { Service(name: $0.name) } { didSet { redraw() } }
     var expanded = false
     /// 0 = aba recolhida, 1 = painel aberto.
     var progress: CGFloat = 0 { didSet { layoutLayers() } }
@@ -261,8 +276,8 @@ final class EdgeView: NSView {
 
     func groupHeight(_ s: Service) -> CGFloat { 42 + CGFloat(max(1, s.quotas.count)) * 32 }
 
-    let icons: [NSImage?] = ["Claude", "Antigravity", "GitHub Copilot", "Muse"].map {
-        let path = "/Applications/\($0).app"
+    let icons: [NSImage?] = providers.map {
+        let path = "/Applications/\($0.app).app"
         return FileManager.default.fileExists(atPath: path) ? NSWorkspace.shared.icon(forFile: path) : nil
     }
 
@@ -434,9 +449,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func refresh() {
         guard pending == 0 else { return }
-        pending = readers.count
+        pending = providers.count
         lastStart = Date()
-        for i in readers.indices {
+        for i in providers.indices {
             DispatchQueue.global(qos: .utility).async {
                 let s = read(i)
                 DispatchQueue.main.async {
