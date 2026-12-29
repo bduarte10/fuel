@@ -1,10 +1,12 @@
 # Fuel
 
-Uma abinha na lateral do Mac que mostra quanto ainda resta dos seus limites de IA. Passe o mouse e veja Claude, Antigravity, Copilot e Muse em um lugar só.
+Uma abinha na lateral do Mac que mostra quanto ainda resta dos seus limites de IA. Passe o mouse e veja todos os serviços que você usa em um lugar só.
+
+Claude, Antigravity, Copilot e Muse já vêm prontos. Usa outro? O seu agente [adiciona](#adicionar-outro-serviço) na instalação.
 
 <img src="docs/painel.png" width="268" alt="Painel do Fuel com os limites restantes de cada serviço">
 
-App nativo, cerca de 20 MB de memória. Não pede senha nem guarda login: usa os CLIs que já estão conectados no seu Mac.
+App nativo, cerca de 20 MB de memória. Não pede senha nem guarda login: usa o que já está conectado no seu Mac.
 
 ## Instalar
 
@@ -43,9 +45,11 @@ xcode-select -p
 
 Se o segundo comando falhar, rode `xcode-select --install` e espere a pessoa concluir a janela que abre.
 
-### 2. Escolher os providers
+### 2. Escolher os serviços
 
-Pergunte quais destes a pessoa usa: Claude, Antigravity, Copilot, Muse. Depois teste só os escolhidos.
+Pergunte quais serviços de IA com limite de uso a pessoa tem. Não suponha que sejam os da imagem acima: ela pode usar só um deles, ou nenhum.
+
+Estes já vêm prontos. Teste só os que ela citou. Para qualquer outro, veja [Adicionar outro serviço](#adicionar-outro-serviço).
 
 | id | Teste | Funciona se | Se falhar |
 |---|---|---|---|
@@ -75,15 +79,15 @@ git clone https://github.com/bduarte10/fuel.git ~/Developer/fuel
 
 O script compila e instala em `~/Applications/Fuel.app`.
 
-### 4. Mostrar só os providers escolhidos
+### 4. Mostrar só os serviços escolhidos
 
-Troque a lista pelos ids do passo 2:
+Troque a lista pelos ids do passo 2, incluindo os que você adicionou:
 
 ```bash
 defaults write local.fuel providers -array claude copilot
 ```
 
-Sem essa configuração, aparecem os quatro. Para voltar a isso, rode `defaults delete local.fuel providers`.
+Não pule este passo: sem ele, aparecem os quatro prontos, mesmo os que a pessoa não usa. Para desfazer, rode `defaults delete local.fuel providers`.
 
 ### 5. Abrir e conferir
 
@@ -95,14 +99,38 @@ O último comando precisa mostrar um número. Espere uns 20 segundos e peça par
 
 | Mensagem no painel | O que fazer |
 |---|---|
-| Comando não encontrado | O CLI está fora dos lugares do passo 2 |
-| Sem resposta. Confira o login | Rode de novo o teste do passo 2 e refaça o login |
+| Comando não encontrado | O CLI está fora dos lugares do passo 2, ou falta `chmod +x` no script adicionado |
+| Sem resposta. Confira o login | Rode de novo o teste do serviço e refaça o login |
 | Nenhum limite informado | A conta não tem plano com limite, ou o formato do CLI mudou |
 | Resposta em formato inesperado | O formato mudou. Abra uma issue sem dados da conta |
 | Arquivo do Muse não encontrado | Veja [Conectar o Muse](#conectar-o-muse) |
 | Aguardando o Muse atualizar | O limite renovou e o Muse ainda não gravou o arquivo novo |
 
 Para terminar, avise a pessoa que "Abrir ao iniciar o Mac" fica no botão direito da aba.
+
+### Adicionar outro serviço
+
+Cada arquivo executável em `~/.config/fuel` vira um serviço no painel. O nome do arquivo é o nome que aparece, e o id é esse nome em minúsculas. Se houver um app com o mesmo nome em `/Applications`, o ícone dele é usado.
+
+1. Construa a conexão a partir de uma destas fontes, nesta ordem: um comando do CLI oficial, um arquivo que o app já grava no Mac, ou uma tarefa programada no próprio app que grave o uso em um arquivo, como no [Muse](#conectar-o-muse). Não use cookies, tokens nem a sessão do navegador. Se nenhuma servir, diga à pessoa que esse serviço não dá para mostrar, e não invente números.
+2. Crie a pasta (`mkdir -p ~/.config/fuel`) e nela um script com o nome do serviço. Ele precisa terminar em até 45 segundos, sair com código 0 e escrever só este JSON:
+
+```json
+{"quotas": [{"label": "Semana", "remaining": 72, "resets_at": "2027-01-03T09:00:00-03:00"}]}
+```
+
+- `label`: nome curto do limite. Até 4 ou 5 por serviço.
+- `remaining`: quanto **resta**, de 0 a 100. Se a fonte informa o que foi usado, faça 100 menos o valor.
+- `resets_at`: quando renova, em ISO 8601 com fuso e sem frações de segundo. Opcional.
+
+3. Dê permissão e teste no mesmo ambiente em que o Fuel vai rodar:
+
+```bash
+chmod +x ~/.config/fuel/NomeDoServico
+env -i HOME="$HOME" PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" ~/.config/fuel/NomeDoServico < /dev/null
+```
+
+4. Compare os números com os que o serviço mostra para a pessoa. Depois siga para [Mostrar só os serviços escolhidos](#4-mostrar-só-os-serviços-escolhidos), incluindo o id novo.
 
 ### Conectar o Muse
 
@@ -125,6 +153,8 @@ Se "Abrir ao iniciar o Mac" estiver ligado, desligue antes no botão direito da 
 ```bash
 pkill -x Fuel; rm -rf ~/Applications/Fuel.app; defaults delete local.fuel
 ```
+
+Os serviços adicionados ficam em `~/.config/fuel`. Apague essa pasta também, se não for usar de novo.
 
 ---
 

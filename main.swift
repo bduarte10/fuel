@@ -144,17 +144,41 @@ func readMuse() throws -> [Quota] {
                   remaining: max(0, min(1, 1 - used / 100)), reset: reset)]
 }
 
+/// Script da pessoa. Escreve {"quotas": [{"label": "Semana", "remaining": 72, "resets_at": "2027-01-03T09:00:00-03:00"}]}.
+func readCustom(_ path: String) throws -> [Quota] {
+    guard let quotas = try json(run([path], []))["quotas"] as? [[String: Any]] else {
+        throw ReadError(message: "Resposta em formato inesperado")
+    }
+    let iso = ISO8601DateFormatter()
+    return try quotas.map { q in
+        guard let label = q["label"] as? String, let remaining = q["remaining"] as? Double else {
+            throw ReadError(message: "Resposta em formato inesperado")
+        }
+        return Quota(label: label, remaining: max(0, min(1, remaining / 100)),
+                     reset: (q["resets_at"] as? String).flatMap(iso.date))
+    }
+}
+
 struct Provider {
     let id: String, name: String, app: String
     let read: () throws -> [Quota]
 }
+
+/// Cada arquivo em ~/.config/fuel vira um serviço com o nome do arquivo.
+let customProviders: [Provider] = {
+    let dir = NSHomeDirectory() + "/.config/fuel"
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
+    return names.filter { !$0.hasPrefix(".") }.sorted().map { name in
+        Provider(id: name.lowercased(), name: name, app: name) { try readCustom("\(dir)/\(name)") }
+    }
+}()
 
 let allProviders = [
     Provider(id: "claude", name: "Claude", app: "Claude", read: readClaude),
     Provider(id: "antigravity", name: "Antigravity", app: "Antigravity", read: readAntigravity),
     Provider(id: "copilot", name: "Copilot", app: "GitHub Copilot", read: readCopilot),
     Provider(id: "muse", name: "Muse", app: "Muse", read: readMuse),
-]
+] + customProviders
 
 /// `defaults write local.fuel providers -array claude copilot` escolhe o que aparece. Sem isso, aparecem todos.
 let providers: [Provider] = {
