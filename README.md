@@ -58,17 +58,19 @@ Estes já vêm prontos. Teste só os que ela citou. Para qualquer outro, veja [A
 | `copilot` | `gh api /copilot_internal/user --jq .quota_snapshots` | Mostra `premium_interactions` | [Instale](https://cli.github.com) e peça para a pessoa rodar `gh auth login` com a conta que tem o Copilot |
 | `muse` | `cat ~/Developer/muse-quota/quota.json` | Mostra `weekly_usage_percent` | Veja [Conectar o Muse](#conectar-o-muse) |
 
-O Fuel não lê o PATH do shell. Ele procura cada CLI nestes lugares:
-
-- `claude`: `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`
-- `agy`: `~/.local/bin`, `/opt/homebrew/bin`
-- `gh`: `/opt/homebrew/bin`, `/usr/local/bin`
-
-Se `claude` ou `agy` estiver em outro lugar, crie um link:
+O Fuel não herda o PATH nem as variáveis do seu shell. Rode cada teste no mesmo ambiente dele, com este começo:
 
 ```bash
-mkdir -p ~/.local/bin && ln -s "$(command -v claude)" ~/.local/bin/claude
+env -i HOME="$HOME" USER="$USER" PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" gh api /copilot_internal/user --jq .quota_snapshots
 ```
+
+Se o teste só passar fora desse ambiente, o CLI está em outra pasta. Crie um link:
+
+```bash
+mkdir -p ~/.local/bin && ln -s "$(/usr/bin/which claude)" ~/.local/bin/claude
+```
+
+Se ainda falhar por falta do `node`, como em instalações pelo nvm, crie um link para ele do mesmo jeito.
 
 ### 3. Instalar
 
@@ -92,19 +94,19 @@ Não pule este passo: sem ele, aparecem os quatro prontos, mesmo os que a pessoa
 ### 5. Abrir e conferir
 
 ```bash
-pkill -x Fuel; open ~/Applications/Fuel.app; sleep 2; pgrep -x Fuel
+pkill -x Fuel; env -i /usr/bin/open ~/Applications/Fuel.app; sleep 2; pgrep -x Fuel
 ```
 
 O último comando precisa mostrar um número. Espere uns 20 segundos e peça para a pessoa passar o mouse na borda direita da tela, no meio da altura. Cada serviço escolhido deve mostrar porcentagens.
 
 | Mensagem no painel | O que fazer |
 |---|---|
-| Comando não encontrado | O CLI está fora dos lugares do passo 2, ou falta `chmod +x` no script adicionado |
+| Comando não encontrado | O CLI ou o `node` está fora das pastas do passo 2, ou falta `chmod +x` no script adicionado |
 | Sem resposta. Confira o login | Rode de novo o teste do serviço e refaça o login |
 | Nenhum limite informado | A conta não tem plano com limite, ou o formato do CLI mudou |
 | Resposta em formato inesperado | O formato mudou. Abra uma issue sem dados da conta |
 | Arquivo do Muse não encontrado | Veja [Conectar o Muse](#conectar-o-muse) |
-| Aguardando o Muse atualizar | O limite renovou e o Muse ainda não gravou o arquivo novo |
+| Aguardando o Muse atualizar, ou o serviço | O limite renovou e a fonte ainda traz o número antigo |
 
 Para terminar, avise a pessoa que "Abrir ao iniciar o Mac" fica no botão direito da aba.
 
@@ -112,8 +114,10 @@ Para terminar, avise a pessoa que "Abrir ao iniciar o Mac" fica no botão direit
 
 Cada arquivo executável em `~/.config/fuel` vira um serviço no painel. O nome do arquivo é o nome que aparece, e o id é esse nome em minúsculas. Se houver um app com o mesmo nome em `/Applications`, o ícone dele é usado.
 
+Com uns seis serviços o painel pode passar da altura da tela, então adicione só os que a pessoa acompanha.
+
 1. Construa a conexão a partir de uma destas fontes, nesta ordem: um comando do CLI oficial, um arquivo que o app já grava no Mac, ou uma tarefa programada no próprio app que grave o uso em um arquivo, como no [Muse](#conectar-o-muse). Não use cookies, tokens nem a sessão do navegador. Se nenhuma servir, diga à pessoa que esse serviço não dá para mostrar, e não invente números.
-2. Crie a pasta (`mkdir -p ~/.config/fuel`) e nela um script com o nome do serviço. Ele precisa terminar em até 45 segundos, sair com código 0 e escrever só este JSON:
+2. Crie a pasta (`mkdir -p ~/.config/fuel`) e nela um script com o nome do serviço. A primeira linha é `#!/bin/zsh`, ou a do interpretador que usar. Ele precisa terminar em até 45 segundos, sair com código 0 e escrever só este JSON:
 
 ```json
 {"quotas": [{"label": "Semana", "remaining": 72, "resets_at": "2027-01-03T09:00:00-03:00"}]}
@@ -123,11 +127,13 @@ Cada arquivo executável em `~/.config/fuel` vira um serviço no painel. O nome 
 - `remaining`: quanto **resta**, de 0 a 100. Se a fonte informa o que foi usado, faça 100 menos o valor.
 - `resets_at`: quando renova, em ISO 8601 com fuso e sem frações de segundo. Opcional.
 
+Se a fonte for um arquivo, saia com código 1 quando ele tiver mais de 2 horas. Assim o painel não mostra um número velho como atual.
+
 3. Dê permissão e teste no mesmo ambiente em que o Fuel vai rodar:
 
 ```bash
 chmod +x ~/.config/fuel/NomeDoServico
-env -i HOME="$HOME" PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" ~/.config/fuel/NomeDoServico < /dev/null
+env -i HOME="$HOME" USER="$USER" PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" ~/.config/fuel/NomeDoServico < /dev/null
 ```
 
 4. Compare os números com os que o serviço mostra para a pessoa. Depois siga para [Mostrar só os serviços escolhidos](#4-mostrar-só-os-serviços-escolhidos), incluindo o id novo.
@@ -143,7 +149,7 @@ Depois repita o teste do passo 2. Se o arquivo ficar 2 horas ou mais sem atualiz
 ### Atualizar
 
 ```bash
-git -C ~/Developer/fuel pull && ~/Developer/fuel/build.sh && pkill -x Fuel; open ~/Applications/Fuel.app
+git -C ~/Developer/fuel pull && ~/Developer/fuel/build.sh && pkill -x Fuel; env -i /usr/bin/open ~/Applications/Fuel.app
 ```
 
 ### Remover

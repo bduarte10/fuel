@@ -16,16 +16,14 @@ struct Service {
     var lowest: Double? { quotas.map(\.remaining).min() }
 }
 
-struct ReadError: Error { let message: String }
+struct ReadError: Error {
+    let message: String
+    static let badFormat = ReadError(message: "Resposta em formato inesperado")
+}
 
 /// Roda um CLI e devolve o stdout. A saída vai para arquivo, e não pipe, porque
 /// um servidor filho que herde o pipe impediria o EOF.
-func run(_ candidates: [String], _ args: [String], timeout: Double = 45) throws -> Data {
-    let home = NSHomeDirectory()
-    let paths = candidates.map { $0.replacingOccurrences(of: "~", with: home) }
-    guard let path = paths.first(where: FileManager.default.isExecutableFile) else {
-        throw ReadError(message: "Comando não encontrado")
-    }
+func run(_ command: String, _ args: [String] = [], timeout: Double = 45) throws -> Data {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fuel", isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let file = dir.appendingPathComponent(UUID().uuidString)
@@ -33,11 +31,13 @@ func run(_ candidates: [String], _ args: [String], timeout: Double = 45) throws 
     defer { try? FileManager.default.removeItem(at: file) }
 
     let p = Process()
-    p.executableURL = URL(fileURLWithPath: path)
-    p.arguments = args
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    p.arguments = [command] + args
     p.currentDirectoryURL = dir
-    var env = ProcessInfo.processInfo.environment
-    env["PATH"] = "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+    // Quem abre o Fuel pelo terminal passa a ele tokens e chaves, que trocariam a conta lida pelos CLIs.
+    var env = ProcessInfo.processInfo.environment.filter { ["USER", "LOGNAME", "TMPDIR", "LANG"].contains($0.key) }
+    env["HOME"] = NSHomeDirectory()
+    env["PATH"] = "\(NSHomeDirectory())/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
     p.environment = env
     let out = try FileHandle(forWritingTo: file)
     defer { try? out.close() }
@@ -45,25 +45,30 @@ func run(_ candidates: [String], _ args: [String], timeout: Double = 45) throws 
     p.standardOutput = out
     p.standardError = FileHandle.nullDevice
     try p.run()
-    let killer = DispatchWorkItem { p.terminate() }
+    let killer = DispatchWorkItem {
+        p.terminate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
+            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+        }
+    }
     DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
     p.waitUntilExit()
     killer.cancel()
+    if [126, 127].contains(p.terminationStatus) { throw ReadError(message: "Comando não encontrado") }
     guard p.terminationStatus == 0 else { throw ReadError(message: "Sem resposta. Confira o login") }
     return try Data(contentsOf: file)
 }
 
 func json(_ data: Data) throws -> [String: Any] {
     guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-        throw ReadError(message: "Resposta em formato inesperado")
+        throw ReadError.badFormat
     }
     return o
 }
 
 func readClaude() throws -> [Quota] {
-    let data = try run(["~/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"],
-                       ["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config", "--safe-mode"])
-    let text = try json(data)["result"] as? String ?? ""
+    let data = try run("claude", ["-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config", "--safe-mode"])
+    guard let text = try json(data)["result"] as? String else { throw ReadError.badFormat }
     let re = try NSRegularExpression(pattern: #"^Current (.+?): (\d+(?:\.\d+)?)% used(?:.*?resets (.+?)(?: \((.+?)\))?)?$"#,
                                      options: .anchorsMatchLines)
     let ns = text as NSString
@@ -84,7 +89,7 @@ func claudeDate(_ s: String, zone: String?) -> Date? {
     let f = DateFormatter()
     f.locale = Locale(identifier: "en_US_POSIX")
     f.timeZone = zone.flatMap(TimeZone.init(identifier:)) ?? .current
-    let year = Calendar.current.component(.year, from: Date())
+    let year = Calendar(identifier: .gregorian).component(.year, from: Date())
     for format in ["yyyy MMM d 'at' h:mma", "yyyy MMM d 'at' ha"] {
         f.dateFormat = format
         for y in [year, year + 1] {
@@ -95,10 +100,11 @@ func claudeDate(_ s: String, zone: String?) -> Date? {
 }
 
 func readAntigravity() throws -> [Quota] {
-    let root = try json(run(["~/.local/bin/agy", "/opt/homebrew/bin/agy"], ["usage", "--json"]))
+    let root = try json(run("agy", ["usage", "--json"]))
     let data = (root["command"] as? [String: Any])?["data"] as? [String: Any]
+    guard let groups = data?["groups"] as? [[String: Any]] else { throw ReadError.badFormat }
     let iso = ISO8601DateFormatter()
-    return (data?["groups"] as? [[String: Any]] ?? []).flatMap { group -> [Quota] in
+    return groups.flatMap { group -> [Quota] in
         let name = (group["name"] as? String ?? "").hasPrefix("Gemini") ? "Gemini" : "Claude/GPT"
         return (group["buckets"] as? [[String: Any]] ?? []).compactMap { b in
             guard let r = b["remaining_fraction"] as? Double else { return nil }
@@ -110,13 +116,13 @@ func readAntigravity() throws -> [Quota] {
 }
 
 func readCopilot() throws -> [Quota] {
-    let root = try json(run(["/opt/homebrew/bin/gh", "/usr/local/bin/gh"], ["api", "/copilot_internal/user"]))
+    let root = try json(run("gh", ["api", "/copilot_internal/user"]))
+    guard let snaps = root["quota_snapshots"] as? [String: [String: Any]] else { throw ReadError.badFormat }
     let f = DateFormatter()
     f.locale = Locale(identifier: "en_US_POSIX")
     f.timeZone = TimeZone(identifier: "UTC")
     f.dateFormat = "yyyy-MM-dd"
     let reset = (root["quota_reset_date"] as? String).flatMap(f.date)
-    let snaps = root["quota_snapshots"] as? [String: [String: Any]] ?? [:]
     return [("premium_interactions", "Premium"), ("chat", "Chat"), ("completions", "Autocomplete")].compactMap { key, label in
         guard let s = snaps[key], let pct = s["percent_remaining"] as? Double else { return nil }
         if s["unlimited"] as? Bool == true { return Quota(label: "\(label) (ilimitado)", remaining: 1, reset: nil) }
@@ -135,7 +141,7 @@ func readMuse() throws -> [Quota] {
     let iso = ISO8601DateFormatter()
     func date(_ key: String) -> Date? { (root[key] as? String).flatMap(iso.date) }
     guard let used = root["weekly_usage_percent"] as? Double, let updated = date("updated_at") else {
-        throw ReadError(message: "Resposta em formato inesperado")
+        throw ReadError.badFormat
     }
     let reset = date("weekly_limit_resets_at")
     if let reset, reset < Date() { throw ReadError(message: "Aguardando o Muse atualizar") }
@@ -146,16 +152,21 @@ func readMuse() throws -> [Quota] {
 
 /// Script da pessoa. Escreve {"quotas": [{"label": "Semana", "remaining": 72, "resets_at": "2027-01-03T09:00:00-03:00"}]}.
 func readCustom(_ path: String) throws -> [Quota] {
-    guard let quotas = try json(run([path], []))["quotas"] as? [[String: Any]] else {
-        throw ReadError(message: "Resposta em formato inesperado")
+    guard let quotas = try json(run(path))["quotas"] as? [[String: Any]] else {
+        throw ReadError.badFormat
     }
     let iso = ISO8601DateFormatter()
     return try quotas.map { q in
         guard let label = q["label"] as? String, let remaining = q["remaining"] as? Double else {
-            throw ReadError(message: "Resposta em formato inesperado")
+            throw ReadError.badFormat
         }
-        return Quota(label: label, remaining: max(0, min(1, remaining / 100)),
-                     reset: (q["resets_at"] as? String).flatMap(iso.date))
+        var reset: Date?
+        if let raw = q["resets_at"] as? String {
+            guard let date = iso.date(from: raw) else { throw ReadError.badFormat }
+            if date < Date() { throw ReadError(message: "Aguardando o serviço atualizar") }
+            reset = date
+        }
+        return Quota(label: label, remaining: max(0, min(1, remaining / 100)), reset: reset)
     }
 }
 
@@ -383,7 +394,7 @@ final class EdgeView: NSView {
     override func accessibilityValue() -> Any? {
         services.map { s in
             s.name + ": " + (s.quotas.isEmpty ? (s.error ?? "consultando")
-                : s.quotas.map { "\($0.label) \(Int(($0.remaining * 100).rounded()))% restante" }.joined(separator: ", "))
+                : s.quotas.map { "\($0.label) \(Int(($0.remaining * 100).rounded()))% restante" + ($0.reset.map { ", renova em \(until($0))" } ?? "") }.joined(separator: ", "))
         }.joined(separator: ". ")
     }
 }
