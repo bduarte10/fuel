@@ -125,8 +125,27 @@ func readCopilot() throws -> [Quota] {
     }
 }
 
+/// O próprio Muse grava este arquivo de hora em hora, por uma tarefa programada nele.
+func readMuse() throws -> [Quota] {
+    let path = NSHomeDirectory() + "/Developer/muse-quota/quota.json"
+    guard let data = FileManager.default.contents(atPath: path) else {
+        throw ReadError(message: "Arquivo do Muse não encontrado")
+    }
+    let root = try json(data)
+    let iso = ISO8601DateFormatter()
+    func date(_ key: String) -> Date? { (root[key] as? String).flatMap(iso.date) }
+    guard let used = root["weekly_usage_percent"] as? Double, let updated = date("updated_at") else {
+        throw ReadError(message: "Resposta em formato inesperado")
+    }
+    let reset = date("weekly_limit_resets_at")
+    if let reset, reset < Date() { throw ReadError(message: "Aguardando o Muse atualizar") }
+    let hours = Int(-updated.timeIntervalSinceNow / 3600)
+    return [Quota(label: hours >= 2 ? "Semana (há \(hours)h)" : "Semana",
+                  remaining: max(0, min(1, 1 - used / 100)), reset: reset)]
+}
+
 let readers: [(String, () throws -> [Quota])] = [
-    ("Claude", readClaude), ("Antigravity", readAntigravity), ("Copilot", readCopilot),
+    ("Claude", readClaude), ("Antigravity", readAntigravity), ("Copilot", readCopilot), ("Muse", readMuse),
 ]
 
 func read(_ i: Int) -> Service {
@@ -148,7 +167,7 @@ func until(_ d: Date) -> String {
 
 // MARK: - Interface
 
-let tabSize = NSSize(width: 14, height: 88)
+let tabSize = NSSize(width: 14, height: 113)
 let cardWidth: CGFloat = 268
 
 /// Desenha o conteúdo uma vez; depois a animação só move a imagem pronta.
@@ -242,7 +261,7 @@ final class EdgeView: NSView {
 
     func groupHeight(_ s: Service) -> CGFloat { 42 + CGFloat(max(1, s.quotas.count)) * 32 }
 
-    let icons: [NSImage?] = ["Claude", "Antigravity", "GitHub Copilot"].map {
+    let icons: [NSImage?] = ["Claude", "Antigravity", "GitHub Copilot", "Muse"].map {
         let path = "/Applications/\($0).app"
         return FileManager.default.fileExists(atPath: path) ? NSWorkspace.shared.icon(forFile: path) : nil
     }
