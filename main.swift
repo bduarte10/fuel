@@ -7,6 +7,7 @@ struct Quota {
     let label: String
     let remaining: Double // 0...1
     let reset: Date?
+    var window: TimeInterval? = nil
 }
 
 struct Service {
@@ -76,11 +77,15 @@ func readClaude() throws -> [Quota] {
         func g(_ i: Int) -> String? { m.range(at: i).location == NSNotFound ? nil : ns.substring(with: m.range(at: i)) }
         let raw = g(1)!
         let label: String
-        if raw == "session" { label = "Sessão (5h)" }
-        else if raw == "week (all models)" { label = "Semana" }
-        else { label = raw.replacingOccurrences(of: "week (", with: "Semana ").replacingOccurrences(of: ")", with: "") }
+        let window: TimeInterval?
+        if raw == "session" { label = "Sessão (5h)"; window = 5 * 3600 }
+        else if raw == "week (all models)" { label = "Semana"; window = 7 * 86400 }
+        else {
+            label = raw.replacingOccurrences(of: "week (", with: "Semana ").replacingOccurrences(of: ")", with: "")
+            window = raw.hasPrefix("week") ? 7 * 86400 : nil
+        }
         return Quota(label: label, remaining: max(0, 1 - Double(g(2)!)! / 100),
-                     reset: g(3).flatMap { claudeDate($0, zone: g(4)) })
+                     reset: g(3).flatMap { claudeDate($0, zone: g(4)) }, window: window)
     }
 }
 
@@ -109,8 +114,14 @@ func readAntigravity() throws -> [Quota] {
         return (group["buckets"] as? [[String: Any]] ?? []).compactMap { b in
             guard let r = b["remaining_fraction"] as? Double else { return nil }
             let window = b["window"] as? String ?? ""
+            let duration: TimeInterval?
+            if window == "weekly" { duration = 7 * 86400 }
+            else if window == "daily" { duration = 86400 }
+            else if window.hasSuffix("h"), let n = Int(window.dropLast()) { duration = Double(n) * 3600 }
+            else if window.hasSuffix("d"), let n = Int(window.dropLast()) { duration = Double(n) * 86400 }
+            else { duration = nil }
             return Quota(label: "\(name) \(window == "weekly" ? "semana" : window)", remaining: r,
-                         reset: (b["reset_time"] as? String).flatMap(iso.date))
+                         reset: (b["reset_time"] as? String).flatMap(iso.date), window: duration)
         }
     }
 }
@@ -123,11 +134,13 @@ func readCopilot() throws -> [Quota] {
     f.timeZone = TimeZone(identifier: "UTC")
     f.dateFormat = "yyyy-MM-dd"
     let reset = (root["quota_reset_date"] as? String).flatMap(f.date)
+    let monthDays = Calendar(identifier: .gregorian).range(of: .day, in: .month, for: Date())?.count ?? 30
+    let monthWindow = Double(monthDays) * 86400
     return [("premium_interactions", "Premium"), ("chat", "Chat"), ("completions", "Autocomplete")].compactMap { key, label in
         guard let s = snaps[key], let pct = s["percent_remaining"] as? Double else { return nil }
         if s["unlimited"] as? Bool == true { return Quota(label: "\(label) (ilimitado)", remaining: 1, reset: nil) }
         guard s["has_quota"] as? Bool != false else { return nil }
-        return Quota(label: label, remaining: max(0, min(1, pct / 100)), reset: reset)
+        return Quota(label: label, remaining: max(0, min(1, pct / 100)), reset: reset, window: monthWindow)
     }
 }
 
@@ -147,7 +160,7 @@ func readMuse() throws -> [Quota] {
     if let reset, reset < Date() { throw ReadError(message: "Aguardando o Muse atualizar") }
     let hours = Int(-updated.timeIntervalSinceNow / 3600)
     return [Quota(label: hours >= 2 ? "Semana (há \(hours)h)" : "Semana",
-                  remaining: max(0, min(1, 1 - used / 100)), reset: reset)]
+                  remaining: max(0, min(1, 1 - used / 100)), reset: reset, window: 7 * 86400)]
 }
 
 /// Script da pessoa. Escreve {"quotas": [{"label": "Semana", "remaining": 72, "resets_at": "2027-01-03T09:00:00-03:00"}]}.
@@ -166,7 +179,8 @@ func readCustom(_ path: String) throws -> [Quota] {
             if date < Date() { throw ReadError(message: "Aguardando o serviço atualizar") }
             reset = date
         }
-        return Quota(label: label, remaining: max(0, min(1, remaining / 100)), reset: reset)
+        let window = (q["window_hours"] as? Double).map { $0 * 3600 }
+        return Quota(label: label, remaining: max(0, min(1, remaining / 100)), reset: reset, window: window)
     }
 }
 
@@ -217,8 +231,23 @@ func until(_ d: Date) -> String {
 
 // MARK: - Interface
 
+enum Stage: Int {
+    case collapsed = 0, peek = 1, expanded = 2
+}
+
 let tabSize = NSSize(width: 14, height: 13 + 25 * CGFloat(providers.count))
+let peekSize = NSSize(width: 82, height: 14 + 28 * CGFloat(providers.count))
 let cardWidth: CGFloat = 268
+let screenMargin: CGFloat = 4
+
+let peekDelay: TimeInterval = 0.12
+let peekCollapseDelay: TimeInterval = 0.15
+let cardCollapseDelay: TimeInterval = 0.25
+
+func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { a + (b - a) * t }
+func clamp(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
+    lo <= hi ? min(max(v, lo), hi) : (lo + hi) / 2
+}
 
 /// Desenha o conteúdo uma vez; depois a animação só move a imagem pronta.
 final class DrawLayer: CALayer {
@@ -234,7 +263,7 @@ final class DrawLayer: CALayer {
 }
 
 final class EdgeView: NSView {
-    let box = CALayer(), tab = DrawLayer(), card = DrawLayer()
+    let box = CALayer(), tab = DrawLayer(), peek = DrawLayer(), card = DrawLayer()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -245,8 +274,9 @@ final class EdgeView: NSView {
         box.borderWidth = 0.5
         box.masksToBounds = true
         tab.body = { [unowned self] in drawTab() }
+        peek.body = { [unowned self] in drawPeek() }
         card.body = { [unowned self] in drawCard() }
-        for l in [tab, card] {
+        for l in [tab, peek, card] {
             l.contentsFormat = .RGBA8Uint
             l.contentsScale = 2
             box.addSublayer(l)
@@ -259,6 +289,7 @@ final class EdgeView: NSView {
     func redraw() {
         layoutLayers()
         tab.setNeedsDisplay()
+        peek.setNeedsDisplay()
         card.setNeedsDisplay()
     }
 
@@ -267,36 +298,94 @@ final class EdgeView: NSView {
         layoutLayers()
     }
 
-    /// Tudo é centrado na vertical e preso à borda da tela, de onde o painel desliza.
+    /// Tudo é preso à borda da tela, de onde o painel desliza entre aba, prévia e painel completo.
     func layoutLayers() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let size = currentSize, h = cardHeight
-        box.frame = NSRect(x: onLeft ? 0 : bounds.width - size.width, y: (bounds.height - size.height) / 2,
+        let boxMinY: CGFloat, cornerRadius: CGFloat
+        if progress <= 1 {
+            let p = clamp(progress, 0, 1)
+            boxMinY = lerp(tabLocalMinY, peekLocalMinY, p)
+            cornerRadius = lerp(7, 10, p)
+        } else {
+            let p = clamp(progress - 1, 0, 1)
+            boxMinY = lerp(peekLocalMinY, cardLocalMinY, p)
+            cornerRadius = lerp(10, 14, p)
+        }
+        box.frame = NSRect(x: onLeft ? 0 : bounds.width - size.width, y: boxMinY,
                            width: size.width, height: size.height)
-        box.cornerRadius = 7 + 7 * progress
+        box.cornerRadius = cornerRadius
         box.maskedCorners = onLeft ? [.layerMaxXMinYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMinXMaxYCorner]
         tab.frame = NSRect(x: onLeft ? 0 : size.width - tabSize.width, y: (size.height - tabSize.height) / 2,
                            width: tabSize.width, height: tabSize.height)
+        peek.frame = NSRect(x: onLeft ? 0 : size.width - peekSize.width, y: (size.height - peekSize.height) / 2,
+                            width: peekSize.width, height: peekSize.height)
         card.frame = NSRect(x: onLeft ? size.width - cardWidth : 0, y: (size.height - h) / 2, width: cardWidth, height: h)
-        tab.opacity = Float(max(0, 1 - progress * 3))
-        card.opacity = Float(max(0, progress * 1.5 - 0.5))
+        if suppressPeek {
+            tab.opacity = Float(clamp(1 - progress / 0.5, 0, 1))
+            peek.opacity = 0
+            card.opacity = Float(clamp((progress - 0.8) / 1.2, 0, 1))
+        } else {
+            tab.opacity = Float(clamp(1 - progress / 0.35, 0, 1))
+            peek.opacity = progress <= 1
+                ? Float(clamp((progress - 0.25) / 0.5, 0, 1))
+                : Float(clamp(1 - (progress - 1) / 0.35, 0, 1))
+            card.opacity = Float(clamp((progress - 1.25) / 0.6, 0, 1))
+        }
+        let restingOpacity: CGFloat = (isCalm && !isDragging) ? 0.45 : 1.0
+        box.opacity = Float(lerp(restingOpacity, 1.0, clamp(progress * 2, 0, 1)))
         CATransaction.commit()
     }
 
     var services = providers.map { Service(name: $0.name) } { didSet { redraw() } }
-    var expanded = false
-    /// 0 = aba recolhida, 1 = painel aberto.
-    var progress: CGFloat = 0 { didSet { layoutLayers() } }
-    var currentSize: NSSize {
-        NSSize(width: tabSize.width + (cardWidth - tabSize.width) * progress,
-               height: tabSize.height + (cardHeight - tabSize.height) * progress)
+    var stage: Stage = .collapsed
+    var suppressPeek = false
+    var isDragging = false { didSet { layoutLayers() } }
+    var isRefreshing = false { didSet { updateRefreshPulse(); card.setNeedsDisplay() } }
+    var isCalm: Bool {
+        services.contains { $0.lowest != nil } && services.allSatisfy { $0.error == nil && ($0.lowest ?? 1) >= 0.5 }
     }
-    var onLeft = false { didSet { layoutLayers() } }
+
+    func updateRefreshPulse() {
+        if isRefreshing && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let pulse = CABasicAnimation(keyPath: "borderColor")
+            pulse.fromValue = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.14)
+            pulse.toValue = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.48)
+            pulse.duration = 0.75
+            pulse.autoreverses = true
+            pulse.repeatCount = .infinity
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            box.add(pulse, forKey: "refreshPulse")
+        } else {
+            box.removeAnimation(forKey: "refreshPulse")
+        }
+    }
+    /// 0 = aba recolhida, 1 = prévia com %, 2 = painel aberto.
+    var progress: CGFloat = 0 { didSet { layoutLayers() } }
+    var tabLocalMinY: CGFloat = 0
+    var peekLocalMinY: CGFloat = 0
+    var cardLocalMinY: CGFloat = 0
+    var currentSize: NSSize {
+        if progress <= 1 {
+            let p = clamp(progress, 0, 1)
+            return NSSize(width: lerp(tabSize.width, peekSize.width, p),
+                          height: lerp(tabSize.height, peekSize.height, p))
+        } else {
+            let p = clamp(progress - 1, 0, 1)
+            return NSSize(width: lerp(peekSize.width, cardWidth, p),
+                          height: lerp(peekSize.height, cardHeight, p))
+        }
+    }
+    var onLeft = false { didSet { peek.setNeedsDisplay(); layoutLayers() } }
     var updated: Date?
     var onEnter: () -> Void = {}
     var onExit: () -> Void = {}
+    var onMouseDown: () -> Void = {}
+    var onMouseDragged: () -> Void = {}
+    var onMouseUp: () -> Void = {}
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
@@ -304,6 +393,9 @@ final class EdgeView: NSView {
     }
     override func mouseEntered(with event: NSEvent) { onEnter() }
     override func mouseExited(with event: NSEvent) { onExit() }
+    override func mouseDown(with event: NSEvent) { onMouseDown() }
+    override func mouseDragged(with event: NSEvent) { onMouseDragged() }
+    override func mouseUp(with event: NSEvent) { onMouseUp() }
 
     var cardHeight: CGFloat {
         services.reduce(34) { $0 + groupHeight($1) + 8 }
@@ -349,6 +441,37 @@ final class EdgeView: NSView {
         }
     }
 
+    func drawPeek() {
+        let iconX: CGFloat = onLeft ? 20 : 10
+        let pctX: CGFloat = onLeft ? 37 : 27
+        let barX: CGFloat = onLeft ? 8 : 68
+        for (i, s) in services.enumerated() {
+            let rowY: CGFloat = 10 + CGFloat(i) * 28
+            let track = NSRect(x: barX, y: rowY, width: 6, height: 22)
+            pill(track, .white.withAlphaComponent(0.2))
+            if let r = s.lowest {
+                let h = max(6, track.height * r)
+                pill(NSRect(x: barX, y: track.maxY - h, width: 6, height: h), color(r))
+            }
+            let iconRect = NSRect(x: iconX, y: rowY + 4, width: 14, height: 14)
+            if let icon = icons[i] {
+                icon.draw(in: iconRect, from: .zero, operation: .sourceOver,
+                          fraction: 1, respectFlipped: true, hints: nil)
+            } else {
+                NSColor.white.withAlphaComponent(0.14).setFill()
+                NSBezierPath(roundedRect: iconRect, xRadius: 3.5, yRadius: 3.5).fill()
+                let initial = String(s.name.prefix(1)).uppercased()
+                text(initial, NSRect(x: iconX, y: rowY + 5.5, width: 14, height: 12),
+                     size: 9, weight: .semibold, alpha: 0.85, align: .center)
+            }
+            let label = s.lowest.map { "\(Int(($0 * 100).rounded()))%" } ?? (s.error != nil ? "!" : "…")
+            let weight: NSFont.Weight = s.lowest != nil || s.error != nil ? .semibold : .regular
+            let alpha: CGFloat = s.lowest != nil ? 0.92 : (s.error != nil ? 0.55 : 0.5)
+            text(label, NSRect(x: pctX, y: rowY + 4, width: 35, height: 15),
+                 size: 11, weight: weight, alpha: alpha, align: .right)
+        }
+    }
+
     func drawCard() {
         let x: CGFloat = 22, w = cardWidth - 44
         var top: CGFloat = 10
@@ -379,14 +502,23 @@ final class EdgeView: NSView {
                 if q.remaining > 0 {
                     pill(NSRect(x: x, y: track.minY, width: max(4, w * q.remaining), height: 4), color(q.remaining))
                 }
+                if let reset = q.reset, let window = q.window, window > 0 {
+                    let pace = reset.timeIntervalSinceNow / window
+                    if pace > 0.02 && pace < 0.98 {
+                        let tick = NSRect(x: track.minX + w * pace - 0.75, y: track.minY - 2, width: 1.5, height: 8)
+                        pill(tick, .white.withAlphaComponent(0.75))
+                    }
+                }
                 y += 32
             }
             top = group.maxY + 8
         }
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
-        text("% restante" + (updated.map { " · atualizado \(f.string(from: $0))" } ?? ""),
-             NSRect(x: x, y: top, width: w, height: 15), size: 11, alpha: 0.6)
+        let footer = isRefreshing
+            ? "% restante · atualizando…"
+            : "% restante" + (updated.map { " · atualizado \(f.string(from: $0))" } ?? "")
+        text(footer, NSRect(x: x, y: top, width: w, height: 15), size: 11, alpha: 0.6)
     }
 
     override func isAccessibilityElement() -> Bool { true }
@@ -406,13 +538,61 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var lastStart = Date.distantPast
     var timer: Timer?
     var animation: Timer?
-    var collapse: DispatchWorkItem?
+    var stage: Stage = .collapsed
+    var hoverWork: DispatchWorkItem?
+    var collapseWork: DispatchWorkItem?
     var menuOpen = false
+    var yFraction: CGFloat = 0.5
+    var preferredScreenID: UInt32?
+    var isDragging = false
+    var didDrag = false
+    var startedDragFromExpanded = false
+    var dragStartMouse = NSPoint.zero
+    var dragStartTabMinY: CGFloat = 0
+
+    func screenID(_ screen: NSScreen) -> UInt32? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
+    func activeScreen() -> NSScreen? {
+        if let id = preferredScreenID, let match = NSScreen.screens.first(where: { screenID($0) == id }) {
+            return match
+        }
+        return NSScreen.screens.first
+    }
+
+    func tabMinY(on screen: NSScreen) -> CGFloat {
+        let vis = screen.visibleFrame
+        let lo = vis.minY + screenMargin, hi = vis.maxY - screenMargin - tabSize.height
+        return lo <= hi ? lo + (hi - lo) * clamp(yFraction, 0, 1) : (lo + hi) / 2
+    }
+
+    func isMouseNearBox() -> Bool {
+        let screenBox = view.box.frame.offsetBy(dx: panel.frame.minX, dy: panel.frame.minY).insetBy(dx: -2, dy: -2)
+        return screenBox.contains(NSEvent.mouseLocation)
+    }
+
+    func savePosition() {
+        let d = UserDefaults.standard
+        d.set(Double(yFraction), forKey: "yFraction")
+        d.set(view.onLeft, forKey: "onLeft")
+        if let id = preferredScreenID { d.set(Int(id), forKey: "screenID") }
+    }
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        view.onLeft = UserDefaults.standard.bool(forKey: "onLeft")
-        view.onEnter = { [weak self] in self?.setExpanded(true) }
-        view.onExit = { [weak self] in self?.scheduleCollapse() }
+        let d = UserDefaults.standard
+        view.onLeft = d.bool(forKey: "onLeft")
+        if d.object(forKey: "yFraction") != nil {
+            yFraction = clamp(CGFloat(d.double(forKey: "yFraction")), 0, 1)
+        }
+        if d.object(forKey: "screenID") != nil {
+            preferredScreenID = UInt32(d.integer(forKey: "screenID"))
+        }
+        view.onEnter = { [weak self] in self?.handleEnter() }
+        view.onExit = { [weak self] in self?.handleExit() }
+        view.onMouseDown = { [weak self] in self?.handleMouseDown() }
+        view.onMouseDragged = { [weak self] in self?.handleMouseDragged() }
+        view.onMouseUp = { [weak self] in self?.handleMouseUp() }
         let menu = NSMenu()
         menu.delegate = self
         view.menu = menu
@@ -432,37 +612,102 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func place() {
-        guard let screen = NSScreen.screens.first else { return }
-        // A janela fica no tamanho final durante a animação; só as camadas se movem.
-        let open = view.expanded || view.progress > 0
-        let size = open ? NSSize(width: cardWidth, height: view.cardHeight) : tabSize
-        let x = view.onLeft ? screen.frame.minX : screen.frame.maxX - size.width
-        panel.setFrame(NSRect(x: x, y: screen.visibleFrame.midY - size.height / 2, width: size.width, height: size.height), display: true)
+        guard let screen = activeScreen() else { return }
+        let vis = screen.visibleFrame
+        let tMinY = tabMinY(on: screen)
+        let tCenterY = tMinY + tabSize.height / 2
+        let pMinY = clamp(tCenterY - peekSize.height / 2, vis.minY + screenMargin, vis.maxY - screenMargin - peekSize.height)
+        let cH = view.cardHeight
+        let cMinY = clamp(tCenterY - cH / 2, vis.minY + screenMargin, vis.maxY - screenMargin - cH)
+        let panelW: CGFloat, panelMinY: CGFloat, panelH: CGFloat
+        if stage == .collapsed && view.progress == 0 {
+            panelW = tabSize.width
+            panelMinY = tMinY
+            panelH = tabSize.height
+        } else if stage != .expanded && view.progress <= 1 {
+            panelW = peekSize.width
+            panelMinY = min(tMinY, pMinY)
+            panelH = max(tMinY + tabSize.height, pMinY + peekSize.height) - panelMinY
+        } else {
+            panelW = cardWidth
+            panelMinY = min(tMinY, pMinY, cMinY)
+            panelH = max(tMinY + tabSize.height, pMinY + peekSize.height, cMinY + cH) - panelMinY
+        }
+        view.tabLocalMinY = tMinY - panelMinY
+        view.peekLocalMinY = pMinY - panelMinY
+        view.cardLocalMinY = cMinY - panelMinY
+        let x = view.onLeft ? screen.frame.minX : screen.frame.maxX - panelW
+        panel.setFrame(NSRect(x: x, y: panelMinY, width: panelW, height: panelH), display: true)
+        view.layoutLayers()
     }
 
-    func setExpanded(_ on: Bool) {
-        collapse?.cancel()
-        guard view.expanded != on else { return }
-        view.expanded = on
-        if on { view.card.setNeedsDisplay() } // atualiza os tempos até renovar
+    func handleEnter() {
+        guard !isDragging, !menuOpen else { return }
+        collapseWork?.cancel()
+        collapseWork = nil
+        if stage == .collapsed {
+            hoverWork?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                guard let self, !self.isDragging, !self.menuOpen, self.stage == .collapsed, self.isMouseNearBox() else { return }
+                self.setStage(.peek)
+            }
+            hoverWork = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + peekDelay, execute: item)
+        } else {
+            scheduleCollapse()
+        }
+    }
+
+    func handleExit() {
+        guard !isDragging, !menuOpen else { return }
+        if !isMouseNearBox() {
+            hoverWork?.cancel()
+            hoverWork = nil
+        }
+        if stage != .collapsed { scheduleCollapse() }
+    }
+
+    func setStage(_ next: Stage) {
+        guard stage != next else { return }
+        let from = view.progress
+        stage = next
+        view.stage = next
+        view.suppressPeek = (next == .collapsed && from > 1.05)
+        if next == .peek { view.peek.setNeedsDisplay() }
+        if next == .expanded { view.card.setNeedsDisplay() } // atualiza os tempos até renovar
+        if next != .collapsed && Date().timeIntervalSince(lastStart) > 120 { refresh() }
         place()
         animate()
-        if on { scheduleCollapse() }
-        if on, Date().timeIntervalSince(lastStart) > 120 { refresh() }
+        if next != .collapsed {
+            scheduleCollapse()
+        } else {
+            collapseWork?.cancel()
+            collapseWork = nil
+        }
     }
 
     /// Parte do ponto atual, então inverter no meio do caminho não dá salto.
     func animate() {
         animation?.invalidate()
-        let from = view.progress, to: CGFloat = view.expanded ? 1 : 0
+        let from = view.progress, to = CGFloat(stage.rawValue)
         let start = CACurrentMediaTime()
-        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : (view.expanded ? 0.28 : 0.2)
+        let duration: TimeInterval
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            duration = 0
+        } else {
+            switch stage {
+            case .peek: duration = 0.16
+            case .expanded: duration = from < 0.5 ? 0.28 : 0.24
+            case .collapsed: duration = from > 1.05 ? 0.22 : 0.16
+            }
+        }
         let tick = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] timer in
             guard let self else { return timer.invalidate() }
             let t = duration == 0 ? 1 : min(1, (CACurrentMediaTime() - start) / duration)
             self.view.progress = from + (to - from) * (1 - pow(1 - t, 3))
             if t >= 1 {
                 timer.invalidate()
+                self.view.suppressPeek = false
                 self.place()
             }
         }
@@ -471,21 +716,81 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func scheduleCollapse() {
-        collapse?.cancel()
+        collapseWork?.cancel()
+        guard stage != .collapsed else { return }
+        let delay = stage == .peek ? peekCollapseDelay : cardCollapseDelay
         let item = DispatchWorkItem { [weak self] in
-            guard let self, self.view.expanded, !self.menuOpen else { return }
+            guard let self, self.stage != .collapsed, !self.menuOpen, !self.isDragging else { return }
             // Confere de novo enquanto aberto: o evento de saída pode se perder quando a janela muda de tamanho.
-            if self.panel.frame.contains(NSEvent.mouseLocation) { self.scheduleCollapse() }
-            else { self.setExpanded(false) }
+            if self.isMouseNearBox() {
+                self.scheduleCollapse()
+            } else {
+                self.hoverWork?.cancel()
+                self.hoverWork = nil
+                self.setStage(.collapsed)
+            }
         }
-        collapse = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: item)
+        collapseWork = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    func handleMouseDown() {
+        hoverWork?.cancel()
+        hoverWork = nil
+        collapseWork?.cancel()
+        collapseWork = nil
+        dragStartMouse = NSEvent.mouseLocation
+        dragStartTabMinY = activeScreen().map { tabMinY(on: $0) } ?? 0
+        didDrag = false
+        startedDragFromExpanded = (stage == .expanded)
+    }
+
+    func handleMouseDragged() {
+        let mouse = NSEvent.mouseLocation
+        if !didDrag {
+            guard hypot(mouse.x - dragStartMouse.x, mouse.y - dragStartMouse.y) > 3 else { return }
+            didDrag = true
+            isDragging = true
+            view.isDragging = true
+            NSCursor.closedHand.push()
+            hoverWork?.cancel()
+            hoverWork = nil
+            collapseWork?.cancel()
+            collapseWork = nil
+            if stage != .collapsed { setStage(.collapsed) }
+        }
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? activeScreen() else { return }
+        preferredScreenID = screenID(screen)
+        let newOnLeft = mouse.x < screen.frame.midX
+        if view.onLeft != newOnLeft { view.onLeft = newOnLeft }
+        let newTabMinY = startedDragFromExpanded ? (mouse.y - tabSize.height / 2) : (dragStartTabMinY + (mouse.y - dragStartMouse.y))
+        let vis = screen.visibleFrame
+        let usable = max(1, vis.height - 2 * screenMargin - tabSize.height)
+        yFraction = clamp((newTabMinY - vis.minY - screenMargin) / usable, 0, 1)
+        place()
+    }
+
+    func handleMouseUp() {
+        if didDrag {
+            NSCursor.pop()
+            isDragging = false
+            view.isDragging = false
+            didDrag = false
+            savePosition()
+        } else if stage != .expanded {
+            hoverWork?.cancel()
+            hoverWork = nil
+            setStage(.expanded)
+        } else {
+            scheduleCollapse()
+        }
     }
 
     @objc func refresh() {
-        guard pending == 0 else { return }
+        guard pending == 0, !providers.isEmpty else { return }
         pending = providers.count
         lastStart = Date()
+        view.isRefreshing = true
         for i in providers.indices {
             DispatchQueue.global(qos: .utility).async {
                 let s = read(i)
@@ -493,6 +798,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     self.view.services[i] = s
                     self.view.updated = Date()
                     self.pending -= 1
+                    if self.pending == 0 { self.view.isRefreshing = false }
                     self.place()
                 }
             }
@@ -501,23 +807,40 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        func add(_ title: String, _ action: Selector, on: Bool = false) {
+        func add(_ title: String, _ action: Selector?, on: Bool = false) {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.target = self
             item.state = on ? .on : .off
+            item.isEnabled = action != nil
         }
-        add("Atualizar agora", #selector(refresh))
+        if pending > 0 {
+            add("Atualizando…", nil)
+        } else {
+            add("Atualizar agora", #selector(refresh))
+        }
         add("Mostrar à esquerda", #selector(toggleSide), on: view.onLeft)
+        add("Centralizar na vertical", #selector(centerVertical))
         add("Abrir ao iniciar o Mac", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         menu.addItem(.separator())
         add("Sair", #selector(quit))
     }
-    func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
+    func menuWillOpen(_ menu: NSMenu) {
+        menuOpen = true
+        hoverWork?.cancel()
+        hoverWork = nil
+        collapseWork?.cancel()
+        collapseWork = nil
+    }
     func menuDidClose(_ menu: NSMenu) { menuOpen = false; scheduleCollapse() }
 
     @objc func toggleSide() {
         view.onLeft.toggle()
-        UserDefaults.standard.set(view.onLeft, forKey: "onLeft")
+        savePosition()
+        place()
+    }
+    @objc func centerVertical() {
+        yFraction = 0.5
+        savePosition()
         place()
     }
     @objc func toggleLogin() {

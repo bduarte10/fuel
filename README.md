@@ -18,8 +18,9 @@ Ele cuida do resto e só chama você para fazer login, se faltar algum.
 
 ## Usar
 
-- **Passe o mouse** na aba, na borda direita da tela.
-- **Clique com o botão direito** para atualizar, mudar de lado, abrir junto com o Mac ou sair.
+- **Passe o mouse** na aba para ver a prévia com a % restante; **clique** para abrir o painel completo.
+- **Arraste** a aba para subir ou descer pela borda, ou puxar para o outro lado e para outro monitor.
+- **Clique com o botão direito** para atualizar, mudar de lado, centralizar na vertical, abrir junto com o Mac ou sair.
 - As cores mostram o que resta: verde a partir de 50%, amarelo abaixo de 50% e vermelho abaixo de 20%.
 
 Os dados são atualizados a cada 10 minutos, ou ao abrir o painel se tiverem mais de 2.
