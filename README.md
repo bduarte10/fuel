@@ -19,7 +19,7 @@ Grátis · Código aberto · macOS 13 ou mais novo
 - **No notch ou na lateral.** Se o seu Mac não tem notch, o Fuel vira uma aba discreta na borda da tela.
 - **Leve e sem senha.** O app tem menos de 1 MB, usa cerca de 20 MB de memória e aproveita o login que já está no seu Mac.
 
-Claude, Antigravity, Copilot e Muse já vêm prontos. Usa outro? O seu agente [adiciona](#adicionar-outro-serviço) na instalação.
+Claude, Codex, Antigravity, Copilot e Muse já vêm prontos. Usa outro? O seu agente [adiciona](#adicionar-outro-serviço) na instalação.
 
 ## Instalar
 
@@ -74,6 +74,7 @@ Estes já vêm prontos. Teste só os que ela citou. Para qualquer outro, veja [A
 | id | Teste | Funciona se | Se falhar |
 |---|---|---|---|
 | `claude` | `claude -p /usage --output-format json --no-session-persistence --strict-mcp-config --safe-mode < /dev/null` | `result` tem linhas como `Current session: 38% used` | [Instale](https://code.claude.com/docs/en/setup) e peça para a pessoa abrir `claude` e entrar com a assinatura. Chave de API não tem esses limites |
+| `codex` | `codex login status` | Mostra `Logged in using ChatGPT` | [Instale](https://learn.chatgpt.com/docs/codex/cli) e peça para a pessoa rodar `codex login` e entrar com a conta do ChatGPT. Chave de API não tem esses limites |
 | `antigravity` | `agy usage --json` | `command.data.groups` tem itens | [Instale](https://antigravity.google/docs/cli/install) e peça para a pessoa abrir `agy` e entrar |
 | `copilot` | `gh api /copilot_internal/user --jq .quota_snapshots` | Mostra `premium_interactions` | [Instale](https://cli.github.com) e peça para a pessoa rodar `gh auth login` com a conta que tem o Copilot |
 | `muse` | `cat ~/Developer/muse-quota/quota.json` | Mostra `weekly_usage_percent` | Veja [Conectar o Muse](#conectar-o-muse) |
@@ -109,7 +110,7 @@ Troque a lista pelos ids do passo 2, incluindo os que você adicionou:
 defaults write local.fuel providers -array claude copilot
 ```
 
-Não pule este passo: sem ele, aparecem os quatro prontos, mesmo os que a pessoa não usa. Para desfazer, rode `defaults delete local.fuel providers`.
+Não pule este passo: sem ele, aparecem os cinco prontos, mesmo os que a pessoa não usa. Para desfazer, rode `defaults delete local.fuel providers`.
 
 ### 5. Abrir e conferir
 
@@ -184,4 +185,4 @@ Os serviços adicionados ficam em `~/.config/fuel`. Apague essa pasta também, s
 
 ---
 
-O Copilot é lido por um endereço interno do GitHub, sem documentação pública, e pode parar de funcionar sem aviso. O Fuel é um projeto independente, sem ligação com Anthropic, Google, GitHub ou Meta.
+O Copilot é lido por um endereço interno do GitHub, sem documentação pública, e pode parar de funcionar sem aviso. O Fuel é um projeto independente, sem ligação com Anthropic, OpenAI, Google, GitHub ou Meta.

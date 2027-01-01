@@ -24,7 +24,8 @@ struct ReadError: Error {
 
 /// Roda um CLI e devolve o stdout. A saída vai para arquivo, e não pipe, porque
 /// um servidor filho que herde o pipe impediria o EOF.
-func run(_ command: String, _ args: [String] = [], timeout: Double = 45) throws -> Data {
+/// Com `input`, a entrada fica aberta até a saída conter `reply`: o servidor do Codex sai sem responder se ela fechar antes.
+func run(_ command: String, _ args: [String] = [], input: String? = nil, reply: String = "", timeout: Double = 45) throws -> Data {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fuel", isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let file = dir.appendingPathComponent(UUID().uuidString)
@@ -42,7 +43,8 @@ func run(_ command: String, _ args: [String] = [], timeout: Double = 45) throws 
     p.environment = env
     let out = try FileHandle(forWritingTo: file)
     defer { try? out.close() }
-    p.standardInput = FileHandle.nullDevice
+    let stdin = input.map { _ in Pipe() }
+    p.standardInput = stdin ?? FileHandle.nullDevice
     p.standardOutput = out
     p.standardError = FileHandle.nullDevice
     try p.run()
@@ -53,6 +55,12 @@ func run(_ command: String, _ args: [String] = [], timeout: Double = 45) throws 
         }
     }
     DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
+    if let input, let pipe = stdin?.fileHandleForWriting {
+        _ = fcntl(pipe.fileDescriptor, F_SETNOSIGPIPE, 1) // sem isto, um CLI que já saiu derrubaria o Fuel
+        try? pipe.write(contentsOf: Data(input.utf8))
+        while p.isRunning, try Data(contentsOf: file).range(of: Data(reply.utf8)) == nil { usleep(100_000) }
+        try? pipe.close()
+    }
     p.waitUntilExit()
     killer.cancel()
     if [126, 127].contains(p.terminationStatus) { throw ReadError(message: "Comando não encontrado") }
@@ -102,6 +110,34 @@ func claudeDate(_ s: String, zone: String?) -> Date? {
         }
     }
     return nil
+}
+
+func readCodex() throws -> [Quota] {
+    let data = try run("codex", ["app-server"], input: """
+        {"id":1,"method":"initialize","params":{"clientInfo":{"name":"fuel","title":"Fuel","version":"1.0"}}}
+        {"method":"initialized"}
+        {"id":2,"method":"account/rateLimits/read"}
+
+        """, reply: #""id":2"#)
+    let messages = data.split(separator: UInt8(ascii: "\n")).compactMap { try? json(Data($0)) }
+    guard let answer = messages.first(where: { $0["id"] as? Int == 2 }) else { throw ReadError.badFormat }
+    if answer["error"] != nil { throw ReadError(message: "Sem resposta. Confira o login") }
+    guard let limits = (answer["result"] as? [String: Any])?["rateLimits"] as? [String: Any] else { throw ReadError.badFormat }
+    return ["primary", "secondary"].compactMap { key in
+        guard let w = limits[key] as? [String: Any], let used = w["usedPercent"] as? Double else { return nil }
+        let minutes = w["windowDurationMins"] as? Int
+        let label: String
+        switch minutes {
+        case 10080: label = "Semana"
+        case 43200: label = "Mês"
+        case let m? where m < 1440: label = "Sessão (\(m / 60)h)"
+        case let m?: label = "\(m / 1440) dias"
+        case nil: label = "Limite"
+        }
+        return Quota(label: label, remaining: max(0, min(1, 1 - used / 100)),
+                     reset: (w["resetsAt"] as? Double).map(Date.init(timeIntervalSince1970:)),
+                     window: minutes.map { Double($0) * 60 })
+    }
 }
 
 func readAntigravity() throws -> [Quota] {
@@ -205,6 +241,10 @@ let allProviders = [
              bundleIDs: ["com.anthropic.claudefordesktop", "com.anthropic.aibo.macOS"],
              appNames: ["Claude", "Claude Duet"],
              read: readClaude),
+    Provider(id: "codex", name: "Codex", app: "ChatGPT",
+             bundleIDs: ["com.openai.codex"],
+             appNames: ["ChatGPT", "Codex"],
+             read: readCodex),
     Provider(id: "antigravity", name: "Antigravity", app: "Antigravity",
              bundleIDs: ["com.google.antigravity"],
              appNames: ["Antigravity"],
