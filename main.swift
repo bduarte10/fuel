@@ -186,6 +186,8 @@ func readCustom(_ path: String) throws -> [Quota] {
 
 struct Provider {
     let id: String, name: String, app: String
+    var bundleIDs: [String] = []
+    var appNames: [String] = []
     let read: () throws -> [Quota]
 }
 
@@ -199,10 +201,22 @@ let customProviders: [Provider] = {
 }()
 
 let allProviders = [
-    Provider(id: "claude", name: "Claude", app: "Claude", read: readClaude),
-    Provider(id: "antigravity", name: "Antigravity", app: "Antigravity", read: readAntigravity),
-    Provider(id: "copilot", name: "Copilot", app: "GitHub Copilot", read: readCopilot),
-    Provider(id: "muse", name: "Muse", app: "Muse", read: readMuse),
+    Provider(id: "claude", name: "Claude", app: "Claude",
+             bundleIDs: ["com.anthropic.claudefordesktop", "com.anthropic.aibo.macOS"],
+             appNames: ["Claude", "Claude Duet"],
+             read: readClaude),
+    Provider(id: "antigravity", name: "Antigravity", app: "Antigravity",
+             bundleIDs: ["com.google.antigravity"],
+             appNames: ["Antigravity"],
+             read: readAntigravity),
+    Provider(id: "copilot", name: "Copilot", app: "GitHub Copilot",
+             bundleIDs: ["com.github.githubapp"],
+             appNames: ["GitHub Copilot", "Copilot"],
+             read: readCopilot),
+    Provider(id: "muse", name: "Muse", app: "Muse",
+             bundleIDs: ["com.meta.endo"],
+             appNames: ["Muse"],
+             read: readMuse),
 ] + customProviders
 
 /// `defaults write local.fuel providers -array claude copilot` escolhe o que aparece. Sem isso, aparecem todos.
@@ -211,6 +225,25 @@ let providers: [Provider] = {
     let chosen = allProviders.filter { ids.contains($0.id) }
     return chosen.isEmpty ? allProviders : chosen
 }()
+
+func providerIndex(for app: NSRunningApplication?) -> Int? {
+    guard let app else { return nil }
+    let bundleID = app.bundleIdentifier?.lowercased()
+    let names = Set([
+        app.localizedName?.lowercased(),
+        app.bundleURL?.deletingPathExtension().lastPathComponent.lowercased(),
+    ].compactMap { $0 })
+    for (i, p) in providers.enumerated() {
+        if let bundleID, p.bundleIDs.contains(where: { $0.lowercased() == bundleID }) {
+            return i
+        }
+        let targetNames = Set(([p.app, p.name] + p.appNames).map { $0.lowercased() })
+        if !names.isDisjoint(with: targetNames) {
+            return i
+        }
+    }
+    return nil
+}
 
 func read(_ i: Int) -> Service {
     var s = Service(name: providers[i].name)
@@ -243,6 +276,7 @@ let screenMargin: CGFloat = 4
 let peekDelay: TimeInterval = 0.12
 let peekCollapseDelay: TimeInterval = 0.15
 let cardCollapseDelay: TimeInterval = 0.25
+let focusPeekDuration: TimeInterval = 3.0
 
 func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat { a + (b - a) * t }
 func clamp(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
@@ -262,7 +296,35 @@ final class DrawLayer: CALayer {
     }
 }
 
-final class EdgeView: NSView {
+let providerIcons: [NSImage?] = providers.map {
+    let path = "/Applications/\($0.app).app"
+    return FileManager.default.fileExists(atPath: path) ? NSWorkspace.shared.icon(forFile: path) : nil
+}
+
+func quotaColor(_ r: Double) -> NSColor {
+    r < 0.2 ? .init(srgbRed: 1, green: 0.42, blue: 0.4, alpha: 1)
+        : r < 0.5 ? .init(srgbRed: 1, green: 0.78, blue: 0.3, alpha: 1)
+        : .init(srgbRed: 0.36, green: 0.84, blue: 0.55, alpha: 1)
+}
+
+func drawText(_ s: String, _ rect: NSRect, size: CGFloat = 12, weight: NSFont.Weight = .regular,
+              color: NSColor = .white, alpha: CGFloat = 1, align: NSTextAlignment = .left) {
+    let p = NSMutableParagraphStyle()
+    p.alignment = align
+    p.lineBreakMode = .byTruncatingTail
+    (s as NSString).draw(in: rect, withAttributes: [
+        .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight),
+        .foregroundColor: color.withAlphaComponent(alpha), .paragraphStyle: p,
+    ])
+}
+
+func drawPill(_ r: NSRect, _ c: NSColor) {
+    c.setFill()
+    let radius = min(r.width, r.height) / 2
+    NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius).fill()
+}
+
+final class EdgeView: NSView, FuelView {
     let box = CALayer(), tab = DrawLayer(), peek = DrawLayer(), card = DrawLayer()
 
     override init(frame: NSRect) {
@@ -385,6 +447,11 @@ final class EdgeView: NSView {
     var onMouseDragged: () -> Void = {}
     var onMouseUp: () -> Void = {}
 
+    func isMouseNearBox(in panelFrame: NSRect) -> Bool {
+        let screenBox = box.frame.offsetBy(dx: panelFrame.minX, dy: panelFrame.minY).insetBy(dx: -2, dy: -2)
+        return screenBox.contains(NSEvent.mouseLocation)
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -403,33 +470,16 @@ final class EdgeView: NSView {
 
     func groupHeight(_ s: Service) -> CGFloat { 42 + CGFloat(max(1, s.quotas.count)) * 32 }
 
-    let icons: [NSImage?] = providers.map {
-        let path = "/Applications/\($0.app).app"
-        return FileManager.default.fileExists(atPath: path) ? NSWorkspace.shared.icon(forFile: path) : nil
-    }
+    let icons = providerIcons
 
-    func color(_ r: Double) -> NSColor {
-        r < 0.2 ? .init(srgbRed: 1, green: 0.42, blue: 0.4, alpha: 1)
-            : r < 0.5 ? .init(srgbRed: 1, green: 0.78, blue: 0.3, alpha: 1)
-            : .init(srgbRed: 0.36, green: 0.84, blue: 0.55, alpha: 1)
-    }
+    func color(_ r: Double) -> NSColor { quotaColor(r) }
 
     func text(_ s: String, _ rect: NSRect, size: CGFloat = 12, weight: NSFont.Weight = .regular,
               alpha: CGFloat = 1, align: NSTextAlignment = .left) {
-        let p = NSMutableParagraphStyle()
-        p.alignment = align
-        p.lineBreakMode = .byTruncatingTail
-        (s as NSString).draw(in: rect, withAttributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight),
-            .foregroundColor: NSColor.white.withAlphaComponent(alpha), .paragraphStyle: p,
-        ])
+        drawText(s, rect, size: size, weight: weight, alpha: alpha, align: align)
     }
 
-    func pill(_ r: NSRect, _ c: NSColor) {
-        c.setFill()
-        let radius = min(r.width, r.height) / 2
-        NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius).fill()
-    }
+    func pill(_ r: NSRect, _ c: NSColor) { drawPill(r, c) }
 
     func drawTab() {
         for (i, s) in services.enumerated() {
@@ -532,8 +582,12 @@ final class EdgeView: NSView {
 }
 
 final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    let view = EdgeView()
-    let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    let edgeView = EdgeView()
+    let islandView = IslandView()
+    let contextMenu = NSMenu()
+    var mode: DisplayMode = .edge
+    var activeView: FuelView { mode == .island ? islandView : edgeView }
+    let panel = OverlayPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     var pending = 0
     var lastStart = Date.distantPast
     var timer: Timer?
@@ -541,9 +595,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var stage: Stage = .collapsed
     var hoverWork: DispatchWorkItem?
     var collapseWork: DispatchWorkItem?
+    var focusPeekWork: DispatchWorkItem?
+    var lastFocusedPID: pid_t?
     var menuOpen = false
     var yFraction: CGFloat = 0.5
     var preferredScreenID: UInt32?
+    var islandScreenID: UInt32?
     var isDragging = false
     var didDrag = false
     var startedDragFromExpanded = false
@@ -555,6 +612,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func activeScreen() -> NSScreen? {
+        if mode == .island {
+            if let id = islandScreenID, let match = NSScreen.screens.first(where: { screenID($0) == id }) {
+                return match
+            }
+            if let notched = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) {
+                return notched
+            }
+            return NSScreen.screens.first
+        }
         if let id = preferredScreenID, let match = NSScreen.screens.first(where: { screenID($0) == id }) {
             return match
         }
@@ -568,63 +634,184 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func isMouseNearBox() -> Bool {
-        let screenBox = view.box.frame.offsetBy(dx: panel.frame.minX, dy: panel.frame.minY).insetBy(dx: -2, dy: -2)
-        return screenBox.contains(NSEvent.mouseLocation)
+        activeView.isMouseNearBox(in: panel.frame)
     }
 
     func savePosition() {
         let d = UserDefaults.standard
         d.set(Double(yFraction), forKey: "yFraction")
-        d.set(view.onLeft, forKey: "onLeft")
+        d.set(edgeView.onLeft, forKey: "onLeft")
         if let id = preferredScreenID { d.set(Int(id), forKey: "screenID") }
+    }
+
+    func applyMode() {
+        animation?.invalidate()
+        animation = nil
+        hoverWork?.cancel()
+        hoverWork = nil
+        collapseWork?.cancel()
+        collapseWork = nil
+        focusPeekWork?.cancel()
+        focusPeekWork = nil
+        isDragging = false
+        didDrag = false
+        edgeView.isDragging = false
+        stage = .collapsed
+        for v in [edgeView, islandView] as [FuelView] {
+            v.stage = .collapsed
+            v.suppressPeek = false
+            v.progress = 0
+        }
+        panel.contentView = activeView
+        if mode == .island {
+            panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 3)
+        } else {
+            panel.level = .statusBar
+        }
+        activeView.redraw()
+        place()
+        panel.orderFrontRegardless()
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let d = UserDefaults.standard
-        view.onLeft = d.bool(forKey: "onLeft")
+        edgeView.onLeft = d.bool(forKey: "onLeft")
         if d.object(forKey: "yFraction") != nil {
             yFraction = clamp(CGFloat(d.double(forKey: "yFraction")), 0, 1)
         }
         if d.object(forKey: "screenID") != nil {
             preferredScreenID = UInt32(d.integer(forKey: "screenID"))
         }
-        view.onEnter = { [weak self] in self?.handleEnter() }
-        view.onExit = { [weak self] in self?.handleExit() }
-        view.onMouseDown = { [weak self] in self?.handleMouseDown() }
-        view.onMouseDragged = { [weak self] in self?.handleMouseDragged() }
-        view.onMouseUp = { [weak self] in self?.handleMouseUp() }
-        let menu = NSMenu()
-        menu.delegate = self
-        view.menu = menu
-        panel.contentView = view
+        if d.object(forKey: "islandScreenID") != nil {
+            islandScreenID = UInt32(d.integer(forKey: "islandScreenID"))
+        }
+        if let raw = d.string(forKey: "mode"), let saved = DisplayMode(rawValue: raw) {
+            mode = saved
+        }
+        contextMenu.delegate = self
+        for v in [edgeView, islandView] as [FuelView] {
+            v.onEnter = { [weak self] in self?.handleEnter() }
+            v.onExit = { [weak self] in self?.handleExit() }
+            v.onMouseDown = { [weak self] in self?.handleMouseDown() }
+            v.onMouseDragged = { [weak self] in self?.handleMouseDragged() }
+            v.onMouseUp = { [weak self] in self?.handleMouseUp() }
+            v.menu = contextMenu
+        }
+        islandView.onRefresh = { [weak self] in self?.refresh() }
+        islandView.onMenuButton = { [weak self] pt in
+            guard let self else { return }
+            self.contextMenu.popUp(positioning: nil, at: pt, in: self.islandView)
+        }
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
-        panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        place()
-        panel.orderFrontRegardless()
+        applyMode()
+        updateActiveProvider(NSWorkspace.shared.frontmostApplication)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(frontmostAppChanged(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil
+        )
         NotificationCenter.default.addObserver(self, selector: #selector(place), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in self?.refresh() }
         timer?.tolerance = 60
     }
 
+    @objc func frontmostAppChanged(_ n: Notification) {
+        let app = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+            ?? NSWorkspace.shared.frontmostApplication
+        updateActiveProvider(app)
+    }
+
+    func triggerFocusPeek() {
+        guard mode == .island, !menuOpen, !isDragging, stage != .expanded else { return }
+        hoverWork?.cancel()
+        hoverWork = nil
+        collapseWork?.cancel()
+        collapseWork = nil
+        focusPeekWork?.cancel()
+        if stage == .collapsed {
+            setStage(.peek, autoCollapse: false)
+        } else {
+            islandView.redraw()
+            place()
+        }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.focusPeekWork = nil
+            guard self.mode == .island, self.stage == .peek, !self.menuOpen, !self.isDragging else { return }
+            if self.isMouseNearBox() {
+                self.scheduleCollapse()
+            } else {
+                self.setStage(.collapsed)
+            }
+        }
+        focusPeekWork = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + focusPeekDuration, execute: item)
+    }
+
+    func updateActiveProvider(_ app: NSRunningApplication?) {
+        if let myID = Bundle.main.bundleIdentifier, app?.bundleIdentifier == myID {
+            return
+        }
+        let pid = app?.processIdentifier
+        let changedApp = (pid != lastFocusedPID)
+        lastFocusedPID = pid
+        let idx = providerIndex(for: app)
+        islandView.activeAppIcon = idx != nil ? app?.icon : nil
+        islandView.activeProviderIndex = idx
+        if idx != nil {
+            if changedApp {
+                triggerFocusPeek()
+            }
+        } else if focusPeekWork != nil {
+            focusPeekWork?.cancel()
+            focusPeekWork = nil
+            if !isMouseNearBox() && stage == .peek {
+                setStage(.collapsed)
+            }
+        }
+    }
+
     @objc func place() {
         guard let screen = activeScreen() else { return }
+        if mode == .island {
+            islandView.metrics = notchMetrics(for: screen)
+            islandView.maxScreenWidth = screen.frame.width
+            islandView.maxScreenHeight = screen.visibleFrame.height
+            let frameSize: NSSize
+            if stage == .collapsed && islandView.progress == 0 {
+                frameSize = islandView.panelSize(for: .collapsed)
+            } else if stage != .expanded && islandView.progress <= 1.05 {
+                let p = islandView.panelSize(for: .peek)
+                let c = islandView.panelSize(for: .collapsed)
+                frameSize = NSSize(width: max(p.width, c.width), height: max(p.height, c.height))
+            } else {
+                let e = islandView.panelSize(for: .expanded)
+                let p = islandView.panelSize(for: .peek)
+                frameSize = NSSize(width: max(e.width, p.width), height: max(e.height, p.height))
+            }
+            let x = round(screen.frame.midX - frameSize.width / 2)
+            let y = screen.frame.maxY - frameSize.height
+            panel.setFrame(NSRect(x: x, y: y, width: frameSize.width, height: frameSize.height), display: true)
+            islandView.layoutLayers()
+            return
+        }
+
         let vis = screen.visibleFrame
         let tMinY = tabMinY(on: screen)
         let tCenterY = tMinY + tabSize.height / 2
         let pMinY = clamp(tCenterY - peekSize.height / 2, vis.minY + screenMargin, vis.maxY - screenMargin - peekSize.height)
-        let cH = view.cardHeight
+        let cH = edgeView.cardHeight
         let cMinY = clamp(tCenterY - cH / 2, vis.minY + screenMargin, vis.maxY - screenMargin - cH)
         let panelW: CGFloat, panelMinY: CGFloat, panelH: CGFloat
-        if stage == .collapsed && view.progress == 0 {
+        if stage == .collapsed && edgeView.progress == 0 {
             panelW = tabSize.width
             panelMinY = tMinY
             panelH = tabSize.height
-        } else if stage != .expanded && view.progress <= 1 {
+        } else if stage != .expanded && edgeView.progress <= 1 {
             panelW = peekSize.width
             panelMinY = min(tMinY, pMinY)
             panelH = max(tMinY + tabSize.height, pMinY + peekSize.height) - panelMinY
@@ -633,16 +820,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             panelMinY = min(tMinY, pMinY, cMinY)
             panelH = max(tMinY + tabSize.height, pMinY + peekSize.height, cMinY + cH) - panelMinY
         }
-        view.tabLocalMinY = tMinY - panelMinY
-        view.peekLocalMinY = pMinY - panelMinY
-        view.cardLocalMinY = cMinY - panelMinY
-        let x = view.onLeft ? screen.frame.minX : screen.frame.maxX - panelW
+        edgeView.tabLocalMinY = tMinY - panelMinY
+        edgeView.peekLocalMinY = pMinY - panelMinY
+        edgeView.cardLocalMinY = cMinY - panelMinY
+        let x = edgeView.onLeft ? screen.frame.minX : screen.frame.maxX - panelW
         panel.setFrame(NSRect(x: x, y: panelMinY, width: panelW, height: panelH), display: true)
-        view.layoutLayers()
+        edgeView.layoutLayers()
     }
 
     func handleEnter() {
         guard !isDragging, !menuOpen else { return }
+        focusPeekWork?.cancel()
+        focusPeekWork = nil
         collapseWork?.cancel()
         collapseWork = nil
         if stage == .collapsed {
@@ -664,36 +853,51 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             hoverWork?.cancel()
             hoverWork = nil
         }
-        if stage != .collapsed { scheduleCollapse() }
+        if stage != .collapsed && focusPeekWork == nil { scheduleCollapse() }
     }
 
-    func setStage(_ next: Stage) {
+    func setStage(_ next: Stage, autoCollapse: Bool = true) {
         guard stage != next else { return }
-        let from = view.progress
+        let v = activeView
+        let from = v.progress
         stage = next
-        view.stage = next
-        view.suppressPeek = (next == .collapsed && from > 1.05)
-        if next == .peek { view.peek.setNeedsDisplay() }
-        if next == .expanded { view.card.setNeedsDisplay() } // atualiza os tempos até renovar
+        v.stage = next
+        v.suppressPeek = (next == .collapsed && from > 1.05)
+        if next == .peek {
+            if mode == .edge { edgeView.peek.setNeedsDisplay() } else { islandView.redraw() }
+        }
+        if next == .expanded {
+            if mode == .edge { edgeView.card.setNeedsDisplay() } else { islandView.redraw() }
+        }
         if next != .collapsed && Date().timeIntervalSince(lastStart) > 120 { refresh() }
         place()
         animate()
         if next != .collapsed {
-            scheduleCollapse()
+            if autoCollapse { scheduleCollapse() }
         } else {
             collapseWork?.cancel()
             collapseWork = nil
+            focusPeekWork?.cancel()
+            focusPeekWork = nil
         }
     }
 
     /// Parte do ponto atual, então inverter no meio do caminho não dá salto.
     func animate() {
         animation?.invalidate()
-        let from = view.progress, to = CGFloat(stage.rawValue)
+        let v = activeView
+        let from = v.progress, to = CGFloat(stage.rawValue)
         let start = CACurrentMediaTime()
+        let useSpring = (mode == .island && to > from)
         let duration: TimeInterval
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             duration = 0
+        } else if mode == .island {
+            switch stage {
+            case .peek: duration = to > from ? 0.26 : 0.22
+            case .expanded: duration = 0.36
+            case .collapsed: duration = from > 1.05 ? 0.26 : 0.22
+            }
         } else {
             switch stage {
             case .peek: duration = 0.16
@@ -701,13 +905,28 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .collapsed: duration = from > 1.05 ? 0.22 : 0.16
             }
         }
+        let omega: Double = 10.5
+        let zeta: Double = 8.5
+        func springRaw(_ t: Double) -> Double {
+            1 - exp(-zeta * t) * (cos(omega * t) + (zeta / omega) * sin(omega * t))
+        }
+        let springEnd = springRaw(1)
+
         let tick = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] timer in
             guard let self else { return timer.invalidate() }
             let t = duration == 0 ? 1 : min(1, (CACurrentMediaTime() - start) / duration)
-            self.view.progress = from + (to - from) * (1 - pow(1 - t, 3))
+            let eased: CGFloat
+            if t >= 1 {
+                eased = 1
+            } else if useSpring {
+                eased = CGFloat(springRaw(t) / springEnd)
+            } else {
+                eased = CGFloat(1 - pow(1 - t, 3))
+            }
+            self.activeView.progress = from + (to - from) * eased
             if t >= 1 {
                 timer.invalidate()
-                self.view.suppressPeek = false
+                self.activeView.suppressPeek = false
                 self.place()
             }
         }
@@ -739,6 +958,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hoverWork = nil
         collapseWork?.cancel()
         collapseWork = nil
+        focusPeekWork?.cancel()
+        focusPeekWork = nil
+        guard mode == .edge else { return }
         dragStartMouse = NSEvent.mouseLocation
         dragStartTabMinY = activeScreen().map { tabMinY(on: $0) } ?? 0
         didDrag = false
@@ -746,12 +968,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func handleMouseDragged() {
+        guard mode == .edge else { return }
         let mouse = NSEvent.mouseLocation
         if !didDrag {
             guard hypot(mouse.x - dragStartMouse.x, mouse.y - dragStartMouse.y) > 3 else { return }
             didDrag = true
             isDragging = true
-            view.isDragging = true
+            edgeView.isDragging = true
             NSCursor.closedHand.push()
             hoverWork?.cancel()
             hoverWork = nil
@@ -762,7 +985,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? activeScreen() else { return }
         preferredScreenID = screenID(screen)
         let newOnLeft = mouse.x < screen.frame.midX
-        if view.onLeft != newOnLeft { view.onLeft = newOnLeft }
+        if edgeView.onLeft != newOnLeft { edgeView.onLeft = newOnLeft }
         let newTabMinY = startedDragFromExpanded ? (mouse.y - tabSize.height / 2) : (dragStartTabMinY + (mouse.y - dragStartMouse.y))
         let vis = screen.visibleFrame
         let usable = max(1, vis.height - 2 * screenMargin - tabSize.height)
@@ -771,10 +994,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func handleMouseUp() {
+        if mode == .island {
+            hoverWork?.cancel()
+            hoverWork = nil
+            setStage(stage == .expanded ? .collapsed : .expanded)
+            return
+        }
         if didDrag {
             NSCursor.pop()
             isDragging = false
-            view.isDragging = false
+            edgeView.isDragging = false
             didDrag = false
             savePosition()
         } else if stage != .expanded {
@@ -790,15 +1019,22 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard pending == 0, !providers.isEmpty else { return }
         pending = providers.count
         lastStart = Date()
-        view.isRefreshing = true
+        edgeView.isRefreshing = true
+        islandView.isRefreshing = true
         for i in providers.indices {
             DispatchQueue.global(qos: .utility).async {
                 let s = read(i)
                 DispatchQueue.main.async {
-                    self.view.services[i] = s
-                    self.view.updated = Date()
+                    let now = Date()
+                    self.edgeView.services[i] = s
+                    self.edgeView.updated = now
+                    self.islandView.services[i] = s
+                    self.islandView.updated = now
                     self.pending -= 1
-                    if self.pending == 0 { self.view.isRefreshing = false }
+                    if self.pending == 0 {
+                        self.edgeView.isRefreshing = false
+                        self.islandView.isRefreshing = false
+                    }
                     self.place()
                 }
             }
@@ -807,19 +1043,32 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        func add(_ title: String, _ action: Selector?, on: Bool = false) {
+        func add(_ title: String, _ action: Selector?, on: Bool = false, tag: Int = 0) {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.target = self
             item.state = on ? .on : .off
             item.isEnabled = action != nil
+            item.tag = tag
         }
         if pending > 0 {
             add("Atualizando…", nil)
         } else {
             add("Atualizar agora", #selector(refresh))
         }
-        add("Mostrar à esquerda", #selector(toggleSide), on: view.onLeft)
-        add("Centralizar na vertical", #selector(centerVertical))
+        menu.addItem(.separator())
+        add("Aba lateral", #selector(selectEdgeMode), on: mode == .edge)
+        add("Dynamic Island", #selector(selectIslandMode), on: mode == .island)
+        menu.addItem(.separator())
+        if mode == .edge {
+            add("Mostrar à esquerda", #selector(toggleSide), on: edgeView.onLeft)
+            add("Centralizar na vertical", #selector(centerVertical))
+        } else if NSScreen.screens.count > 1 {
+            let currentID = activeScreen().flatMap(screenID)
+            for screen in NSScreen.screens {
+                let id = screenID(screen) ?? 0
+                add(screen.localizedName, #selector(selectIslandScreen(_:)), on: id == currentID, tag: Int(id))
+            }
+        }
         add("Abrir ao iniciar o Mac", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         menu.addItem(.separator())
         add("Sair", #selector(quit))
@@ -830,11 +1079,30 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hoverWork = nil
         collapseWork?.cancel()
         collapseWork = nil
+        focusPeekWork?.cancel()
+        focusPeekWork = nil
     }
     func menuDidClose(_ menu: NSMenu) { menuOpen = false; scheduleCollapse() }
 
+    @objc func selectEdgeMode() {
+        guard mode != .edge else { return }
+        mode = .edge
+        UserDefaults.standard.set(mode.rawValue, forKey: "mode")
+        applyMode()
+    }
+    @objc func selectIslandMode() {
+        guard mode != .island else { return }
+        mode = .island
+        UserDefaults.standard.set(mode.rawValue, forKey: "mode")
+        applyMode()
+    }
+    @objc func selectIslandScreen(_ sender: NSMenuItem) {
+        islandScreenID = UInt32(sender.tag)
+        UserDefaults.standard.set(sender.tag, forKey: "islandScreenID")
+        place()
+    }
     @objc func toggleSide() {
-        view.onLeft.toggle()
+        edgeView.onLeft.toggle()
         savePosition()
         place()
     }

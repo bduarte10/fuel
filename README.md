@@ -18,10 +18,13 @@ Ele cuida do resto e só chama você para fazer login, se faltar algum.
 
 ## Usar
 
-- **Passe o mouse** na aba para ver a prévia com a % restante; **clique** para abrir o painel completo.
-- **Arraste** a aba para subir ou descer pela borda, ou puxar para o outro lado e para outro monitor.
-- **Clique com o botão direito** para atualizar, mudar de lado, centralizar na vertical, abrir junto com o Mac ou sair.
+- **Passe o mouse** na aba ou na ilha para ver a prévia com a % restante; **clique** para abrir o painel completo.
+- **Modo Dynamic Island**: clique com o botão direito para alternar entre **Aba lateral** e **Dynamic Island**. Ela fica recolhida no notch do MacBook (ou como uma pílula discreta em telas sem notch); ao abrir ou focar um app de IA, mostra o ícone e a % por alguns segundos e volta a recolher — passando o mouse reabre (e no clique abre o painel completo).
+- **Arraste** a aba lateral para subir ou descer pela borda, ou puxar para o outro lado e para outro monitor.
+- **Clique com o botão direito** para atualizar, trocar o modo, mudar de lado ou monitor, centralizar na vertical, abrir junto com o Mac ou sair.
 - As cores mostram o que resta: verde a partir de 50%, amarelo abaixo de 50% e vermelho abaixo de 20%.
+
+Pelo terminal, você também pode ativar a Dynamic Island com `defaults write local.fuel mode island` (ou voltar com `edge`) e reiniciar o app.
 
 Os dados são atualizados a cada 10 minutos, ou ao abrir o painel se tiverem mais de 2.
 

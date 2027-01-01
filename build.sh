@@ -7,7 +7,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 ICON="$(mktemp -d)/Fuel.iconset"
 swift icon.swift "$ICON"
 iconutil -c icns "$ICON" -o "$APP/Contents/Resources/AppIcon.icns"
-swiftc -O -swift-version 5 main.swift -o "$APP/Contents/MacOS/Fuel"
+swiftc -O -swift-version 5 main.swift IslandView.swift -o "$APP/Contents/MacOS/Fuel"
 cat > "$APP/Contents/Info.plist" <<'P'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
