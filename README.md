@@ -40,7 +40,7 @@ Ele cuida do resto e só chama você para fazer login, se faltar algum.
 
 Em Macs com notch, o padrão é a Dynamic Island; nos outros, a aba lateral. Em tela sem notch, a ilha vira uma pílula discreta no topo.
 
-As cores mostram o que resta: verde a partir de 50%, amarelo abaixo de 50% e vermelho abaixo de 20%. Os dados são atualizados a cada 10 minutos, ou ao abrir o painel se tiverem mais de 2.
+As cores mostram o que resta: verde a partir de 50%, amarelo abaixo de 50% e vermelho abaixo de 20%. Para não pesar, a ilha consulta só a IA que você está usando: ao focar o app e a cada 10 minutos. As outras são lidas quando você abre o painel. A aba lateral, que mostra todas o tempo todo, lê todas a cada 10 minutos. Com a tela apagada, nada é consultado.
 
 Pelo terminal, `defaults write local.fuel mode island` ativa a Dynamic Island e `edge` volta para a aba. Depois, reinicie o app.
 

@@ -628,8 +628,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var mode: DisplayMode = .edge
     var activeView: FuelView { mode == .island ? islandView : edgeView }
     let panel = OverlayPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    var pending = 0
-    var lastStart = Date.distantPast
+    var reading: Set<Int> = []
+    var readAt: [Int: Date] = [:]
+    var screenAsleep = false
     var timer: Timer?
     var animation: Timer?
     var stage: Stage = .collapsed
@@ -711,6 +712,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         activeView.redraw()
         place()
         panel.orderFrontRegardless()
+        refreshVisible()
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -756,8 +758,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: NSWorkspace.didActivateApplicationNotification, object: nil
         )
         NotificationCenter.default.addObserver(self, selector: #selector(place), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        for (name, action) in [(NSWorkspace.screensDidSleepNotification, #selector(screensDidSleep)),
+                               (NSWorkspace.screensDidWakeNotification, #selector(screensDidWake))] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: action, name: name, object: nil)
+        }
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in self?.refresh() }
+        timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak self] _ in self?.refreshVisible() }
         timer?.tolerance = 60
     }
 
@@ -765,6 +771,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let app = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
             ?? NSWorkspace.shared.frontmostApplication
         updateActiveProvider(app)
+    }
+
+    @objc func screensDidSleep() { screenAsleep = true }
+    @objc func screensDidWake() {
+        screenAsleep = false
+        // A rede demora alguns segundos para voltar.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.refreshVisible() }
     }
 
     func triggerFocusPeek() {
@@ -792,6 +805,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         focusPeekWork = item
         DispatchQueue.main.asyncAfter(deadline: .now() + focusPeekDuration, execute: item)
+        refreshVisible()
     }
 
     func updateActiveProvider(_ app: NSRunningApplication?) {
@@ -911,7 +925,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if next == .expanded {
             if mode == .edge { edgeView.card.setNeedsDisplay() } else { islandView.redraw() }
         }
-        if next != .collapsed && Date().timeIntervalSince(lastStart) > 120 { refresh() }
+        if next != .collapsed { refreshVisible() }
         place()
         animate()
         if next != .collapsed {
@@ -1057,27 +1071,42 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc func refresh() {
-        guard pending == 0, !providers.isEmpty else { return }
-        pending = providers.count
-        lastStart = Date()
+    @objc func refresh() { startReading(Array(providers.indices)) }
+
+    /// Cada leitura abre um CLI que chega a 200 MB por alguns segundos, então lê só o que aparece na tela.
+    func refreshVisible() {
+        guard !screenAsleep else { return }
+        let visible: [Int]
+        if mode == .edge || stage == .expanded {
+            visible = Array(providers.indices)
+        } else if let active = islandView.activeProviderIndex {
+            visible = [active]
+        } else {
+            visible = stage == .peek ? Array(providers.indices) : []
+        }
+        startReading(visible.filter { Date().timeIntervalSince(readAt[$0] ?? .distantPast) > 120 })
+    }
+
+    func startReading(_ indices: [Int]) {
+        let new = indices.filter { !reading.contains($0) }
+        guard !new.isEmpty else { return }
+        reading.formUnion(new)
         edgeView.isRefreshing = true
         islandView.isRefreshing = true
-        for i in providers.indices {
+        for i in new {
             DispatchQueue.global(qos: .utility).async {
                 let s = read(i)
                 DispatchQueue.main.async {
-                    let now = Date()
-                    self.edgeView.services[i] = s
-                    self.edgeView.updated = now
-                    self.islandView.services[i] = s
-                    self.islandView.updated = now
-                    self.pending -= 1
-                    if self.pending == 0 {
-                        self.edgeView.isRefreshing = false
-                        self.islandView.isRefreshing = false
+                    self.reading.remove(i)
+                    self.readAt[i] = Date()
+                    let oldest = self.readAt.values.min()
+                    for v in [self.edgeView, self.islandView] as [FuelView] {
+                        v.services[i] = s
+                        v.updated = oldest
+                        if self.reading.isEmpty { v.isRefreshing = false }
                     }
                     self.place()
+                    if i == self.islandView.activeProviderIndex, self.focusPeekWork != nil { self.triggerFocusPeek() }
                 }
             }
         }
@@ -1092,7 +1121,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.isEnabled = action != nil
             item.tag = tag
         }
-        if pending > 0 {
+        if !reading.isEmpty {
             add("Atualizando…", nil)
         } else {
             add("Atualizar agora", #selector(refresh))
