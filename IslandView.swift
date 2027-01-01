@@ -29,6 +29,7 @@ func notchMetrics(for screen: NSScreen) -> NotchMetrics {
 
 protocol FuelView: NSView {
     var services: [Service] { get set }
+    var shown: [Int] { get set }
     var stage: Stage { get set }
     var suppressPeek: Bool { get set }
     var isRefreshing: Bool { get set }
@@ -42,6 +43,10 @@ protocol FuelView: NSView {
     func redraw()
     func layoutLayers()
     func isMouseNearBox(in panelFrame: NSRect) -> Bool
+}
+
+extension FuelView {
+    var shownServices: [Service] { shown.map { services[$0] } }
 }
 
 /// Impede que o AppKit empurre o painel da Dynamic Island para baixo da barra de menus.
@@ -87,6 +92,7 @@ final class IslandView: NSView, FuelView {
     }
 
     var services = providers.map { Service(name: $0.name) } { didSet { redraw() } }
+    var shown = Array(providers.indices) { didSet { redraw() } }
     var stage: Stage = .collapsed {
         didSet {
             if stage != oldValue { updateRefreshPulse() }
@@ -149,7 +155,7 @@ final class IslandView: NSView, FuelView {
             let s = services[idx]
             return s.lowest != nil && s.error == nil && (s.lowest ?? 1) >= 0.5
         }
-        return services.contains { $0.lowest != nil } && services.allSatisfy { $0.error == nil && ($0.lowest ?? 1) >= 0.5 }
+        return shownServices.contains { $0.lowest != nil } && shownServices.allSatisfy { $0.error == nil && ($0.lowest ?? 1) >= 0.5 }
     }
 
     var topOffset: CGFloat {
@@ -176,7 +182,7 @@ final class IslandView: NSView, FuelView {
     // MARK: - Métricas
 
     var wingsSize: NSSize {
-        let barsWidth = CGFloat(max(1, services.count)) * 6.5 - 2.5
+        let barsWidth = CGFloat(max(1, shown.count)) * 6.5 - 2.5
         if metrics.hasNotch {
             let wingWidth = max(46, barsWidth + 22)
             return NSSize(width: metrics.width + 2 * wingWidth, height: metrics.height)
@@ -206,7 +212,7 @@ final class IslandView: NSView, FuelView {
     }
 
     var expandedWidth: CGFloat {
-        if services.count <= 1 {
+        if shown.count <= 1 {
             return metrics.hasNotch ? max(metrics.width + 160, 320) : 300
         }
         return min(520, max(320, maxScreenWidth - 48))
@@ -217,22 +223,19 @@ final class IslandView: NSView, FuelView {
         let colGap: CGFloat = 10
         let rowGap: CGFloat = 9
         let contentW = width - 2 * sidePad
-        if services.isEmpty {
-            return ([], 48)
-        }
-        if services.count == 1 {
-            let h = cardHeight(for: services[0])
+        if shown.count == 1 {
+            let h = cardHeight(for: services[shown[0]])
             let rect = NSRect(x: sidePad, y: 0, width: contentW, height: h)
-            return ([CardPlacement(index: 0, rect: rect)], h)
+            return ([CardPlacement(index: shown[0], rect: rect)], h)
         }
         let colW = (contentW - colGap) / 2
         var colHeights: [CGFloat] = [0, 0]
         var placements: [CardPlacement] = []
-        for (i, s) in services.enumerated() {
+        for i in shown {
             let col = colHeights[0] <= colHeights[1] ? 0 : 1
             let x = sidePad + CGFloat(col) * (colW + colGap)
             let y = colHeights[col]
-            let h = cardHeight(for: s)
+            let h = cardHeight(for: services[i])
             placements.append(CardPlacement(index: i, rect: NSRect(x: x, y: y, width: colW, height: h)))
             colHeights[col] = y + h + rowGap
         }
@@ -528,13 +531,13 @@ final class IslandView: NSView, FuelView {
 
     private func drawOverviewWings(size: NSSize) {
         let calmAlpha: CGFloat = (isCalm && !isRefreshing) ? 0.72 : 1.0
-        let targetLowest = services.compactMap(\.lowest).min()
-        let hasError = services.contains { $0.error != nil }
+        let targetLowest = shownServices.compactMap(\.lowest).min()
+        let hasError = shownServices.contains { $0.error != nil }
         let pctString = targetLowest.map { "\(Int(($0 * 100).rounded()))%" } ?? (hasError ? "!" : "…")
         let pctColor: NSColor = targetLowest.map { quotaColor($0) } ?? (hasError ? .init(srgbRed: 1, green: 0.42, blue: 0.4, alpha: 1) : .white)
         let pctAlpha: CGFloat = (targetLowest != nil ? calmAlpha : 0.65)
 
-        let n = services.count
+        let n = shown.count
         let barW: CGFloat = 4
         let barGap: CGFloat = 2.5
         let barH: CGFloat = metrics.hasNotch ? 14 : 12
@@ -544,7 +547,7 @@ final class IslandView: NSView, FuelView {
             let wingW = (size.width - metrics.width) / 2
             let barY = (size.height - barH) / 2
             let barsStartX = (wingW - barsWidth) / 2
-            for (i, s) in services.enumerated() {
+            for (i, s) in shownServices.enumerated() {
                 let x = barsStartX + CGFloat(i) * (barW + barGap)
                 let track = NSRect(x: x, y: barY, width: barW, height: barH)
                 drawPill(track, .white.withAlphaComponent(0.22 * calmAlpha))
@@ -560,7 +563,7 @@ final class IslandView: NSView, FuelView {
             let dividerX = size.width - 49
             let leftAreaW = dividerX - 10
             let barsStartX = 10 + max(0, (leftAreaW - barsWidth) / 2)
-            for (i, s) in services.enumerated() {
+            for (i, s) in shownServices.enumerated() {
                 let x = barsStartX + CGFloat(i) * (barW + barGap)
                 let track = NSRect(x: x, y: barY, width: barW, height: barH)
                 drawPill(track, .white.withAlphaComponent(0.22 * calmAlpha))
@@ -806,7 +809,7 @@ final class IslandView: NSView, FuelView {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
     override func accessibilityValue() -> Any? {
-        services.map { s in
+        shownServices.map { s in
             s.name + ": " + (s.quotas.isEmpty ? (s.error ?? "consultando")
                 : s.quotas.map { "\($0.label) \(Int(($0.remaining * 100).rounded()))% restante" + ($0.reset.map { ", renova em \(until($0))" } ?? "") }.joined(separator: ", "))
         }.joined(separator: ". ")

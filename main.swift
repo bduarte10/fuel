@@ -224,6 +224,7 @@ struct Provider {
     let id: String, name: String, app: String
     var bundleIDs: [String] = []
     var appNames: [String] = []
+    var cli: String?
     let read: () throws -> [Quota]
 }
 
@@ -240,18 +241,22 @@ let allProviders = [
     Provider(id: "claude", name: "Claude", app: "Claude",
              bundleIDs: ["com.anthropic.claudefordesktop", "com.anthropic.aibo.macOS"],
              appNames: ["Claude", "Claude Duet"],
+             cli: "claude",
              read: readClaude),
     Provider(id: "codex", name: "Codex", app: "ChatGPT",
              bundleIDs: ["com.openai.codex"],
              appNames: ["ChatGPT", "Codex"],
+             cli: "codex",
              read: readCodex),
     Provider(id: "antigravity", name: "Antigravity", app: "Antigravity",
              bundleIDs: ["com.google.antigravity"],
              appNames: ["Antigravity"],
+             cli: "agy",
              read: readAntigravity),
     Provider(id: "copilot", name: "Copilot", app: "GitHub Copilot",
              bundleIDs: ["com.github.githubapp"],
              appNames: ["GitHub Copilot", "Copilot"],
+             cli: "copilot",
              read: readCopilot),
     Provider(id: "muse", name: "Muse", app: "Muse",
              bundleIDs: ["com.meta.endo"],
@@ -285,6 +290,30 @@ func providerIndex(for app: NSRunningApplication?) -> Int? {
     return nil
 }
 
+/// Comandos ligados a uma janela de terminal. Os que o Fuel abre para ler os limites não têm terminal.
+func terminalCommands() -> Set<String> {
+    var mib = [CTL_KERN, KERN_PROC, KERN_PROC_ALL], size = 0
+    guard sysctl(&mib, 3, nil, &size, nil, 0) == 0 else { return [] }
+    size += size / 8 // processos que surgirem entre as duas chamadas
+    var procs = [kinfo_proc](repeating: kinfo_proc(), count: size / MemoryLayout<kinfo_proc>.stride)
+    size = procs.count * MemoryLayout<kinfo_proc>.stride
+    guard sysctl(&mib, 3, &procs, &size, nil, 0) == 0 else { return [] }
+    return Set(procs.prefix(size / MemoryLayout<kinfo_proc>.stride).filter { $0.kp_eproc.e_tdev != -1 }.map { proc in
+        withUnsafeBytes(of: proc.kp_proc.p_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    })
+}
+
+/// IAs com o app aberto ou em uso no terminal. Sem nenhuma aberta, todas.
+func openProviders() -> [Int] {
+    let apps = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited }.compactMap(providerIndex))
+    let commands = terminalCommands()
+    let open = providers.indices.filter { i in
+        // Um script sem app no Mac não tem como estar fechado.
+        apps.contains(i) || providers[i].cli.map(commands.contains) ?? (providerIcons[i] == nil)
+    }
+    return open.isEmpty ? Array(providers.indices) : open
+}
+
 func read(_ i: Int) -> Service {
     var s = Service(name: providers[i].name)
     do {
@@ -308,8 +337,6 @@ enum Stage: Int {
     case collapsed = 0, peek = 1, expanded = 2
 }
 
-let tabSize = NSSize(width: 14, height: 13 + 25 * CGFloat(providers.count))
-let peekSize = NSSize(width: 82, height: 14 + 28 * CGFloat(providers.count))
 let cardWidth: CGFloat = 268
 let screenMargin: CGFloat = 4
 
@@ -441,12 +468,15 @@ final class EdgeView: NSView, FuelView {
     }
 
     var services = providers.map { Service(name: $0.name) } { didSet { redraw() } }
+    var shown = Array(providers.indices) { didSet { redraw() } }
+    var tabSize: NSSize { NSSize(width: 14, height: 13 + 25 * CGFloat(shown.count)) }
+    var peekSize: NSSize { NSSize(width: 82, height: 14 + 28 * CGFloat(shown.count)) }
     var stage: Stage = .collapsed
     var suppressPeek = false
     var isDragging = false { didSet { layoutLayers() } }
     var isRefreshing = false { didSet { updateRefreshPulse(); card.setNeedsDisplay() } }
     var isCalm: Bool {
-        services.contains { $0.lowest != nil } && services.allSatisfy { $0.error == nil && ($0.lowest ?? 1) >= 0.5 }
+        shownServices.contains { $0.lowest != nil } && shownServices.allSatisfy { $0.error == nil && ($0.lowest ?? 1) >= 0.5 }
     }
 
     func updateRefreshPulse() {
@@ -505,7 +535,7 @@ final class EdgeView: NSView, FuelView {
     override func mouseUp(with event: NSEvent) { onMouseUp() }
 
     var cardHeight: CGFloat {
-        services.reduce(34) { $0 + groupHeight($1) + 8 }
+        shownServices.reduce(34) { $0 + groupHeight($1) + 8 }
     }
 
     func groupHeight(_ s: Service) -> CGFloat { 42 + CGFloat(max(1, s.quotas.count)) * 32 }
@@ -522,8 +552,8 @@ final class EdgeView: NSView, FuelView {
     func pill(_ r: NSRect, _ c: NSColor) { drawPill(r, c) }
 
     func drawTab() {
-        for (i, s) in services.enumerated() {
-            let track = NSRect(x: (tabSize.width - 4) / 2, y: 9 + CGFloat(i) * 25, width: 4, height: 20)
+        for (row, s) in shownServices.enumerated() {
+            let track = NSRect(x: (tabSize.width - 4) / 2, y: 9 + CGFloat(row) * 25, width: 4, height: 20)
             pill(track, .white.withAlphaComponent(0.2))
             guard let r = s.lowest else { continue }
             let h = max(4, track.height * r)
@@ -535,8 +565,9 @@ final class EdgeView: NSView, FuelView {
         let iconX: CGFloat = onLeft ? 20 : 10
         let pctX: CGFloat = onLeft ? 37 : 27
         let barX: CGFloat = onLeft ? 8 : 68
-        for (i, s) in services.enumerated() {
-            let rowY: CGFloat = 10 + CGFloat(i) * 28
+        for (row, i) in shown.enumerated() {
+            let s = services[i]
+            let rowY: CGFloat = 10 + CGFloat(row) * 28
             let track = NSRect(x: barX, y: rowY, width: 6, height: 22)
             pill(track, .white.withAlphaComponent(0.2))
             if let r = s.lowest {
@@ -565,7 +596,8 @@ final class EdgeView: NSView, FuelView {
     func drawCard() {
         let x: CGFloat = 22, w = cardWidth - 44
         var top: CGFloat = 10
-        for (i, s) in services.enumerated() {
+        for i in shown {
+            let s = services[i]
             let group = NSRect(x: 10, y: top, width: cardWidth - 20, height: groupHeight(s))
             NSColor.white.withAlphaComponent(0.07).setFill()
             NSBezierPath(roundedRect: group, xRadius: 10, yRadius: 10).fill()
@@ -614,7 +646,7 @@ final class EdgeView: NSView, FuelView {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
     override func accessibilityValue() -> Any? {
-        services.map { s in
+        shownServices.map { s in
             s.name + ": " + (s.quotas.isEmpty ? (s.error ?? "consultando")
                 : s.quotas.map { "\($0.label) \(Int(($0.remaining * 100).rounded()))% restante" + ($0.reset.map { ", renova em \(until($0))" } ?? "") }.joined(separator: ", "))
         }.joined(separator: ". ")
@@ -670,7 +702,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func tabMinY(on screen: NSScreen) -> CGFloat {
         let vis = screen.visibleFrame
-        let lo = vis.minY + screenMargin, hi = vis.maxY - screenMargin - tabSize.height
+        let lo = vis.minY + screenMargin, hi = vis.maxY - screenMargin - edgeView.tabSize.height
         return lo <= hi ? lo + (hi - lo) * clamp(yFraction, 0, 1) : (lo + hi) / 2
     }
 
@@ -758,6 +790,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: NSWorkspace.didActivateApplicationNotification, object: nil
         )
         NotificationCenter.default.addObserver(self, selector: #selector(place), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(refreshVisible), name: name, object: nil)
+        }
         for (name, action) in [(NSWorkspace.screensDidSleepNotification, #selector(screensDidSleep)),
                                (NSWorkspace.screensDidWakeNotification, #selector(screensDidWake))] {
             NSWorkspace.shared.notificationCenter.addObserver(self, selector: action, name: name, object: nil)
@@ -858,23 +893,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let vis = screen.visibleFrame
         let tMinY = tabMinY(on: screen)
-        let tCenterY = tMinY + tabSize.height / 2
-        let pMinY = clamp(tCenterY - peekSize.height / 2, vis.minY + screenMargin, vis.maxY - screenMargin - peekSize.height)
+        let tCenterY = tMinY + edgeView.tabSize.height / 2
+        let pMinY = clamp(tCenterY - edgeView.peekSize.height / 2, vis.minY + screenMargin, vis.maxY - screenMargin - edgeView.peekSize.height)
         let cH = edgeView.cardHeight
         let cMinY = clamp(tCenterY - cH / 2, vis.minY + screenMargin, vis.maxY - screenMargin - cH)
         let panelW: CGFloat, panelMinY: CGFloat, panelH: CGFloat
         if stage == .collapsed && edgeView.progress == 0 {
-            panelW = tabSize.width
+            panelW = edgeView.tabSize.width
             panelMinY = tMinY
-            panelH = tabSize.height
+            panelH = edgeView.tabSize.height
         } else if stage != .expanded && edgeView.progress <= 1 {
-            panelW = peekSize.width
+            panelW = edgeView.peekSize.width
             panelMinY = min(tMinY, pMinY)
-            panelH = max(tMinY + tabSize.height, pMinY + peekSize.height) - panelMinY
+            panelH = max(tMinY + edgeView.tabSize.height, pMinY + edgeView.peekSize.height) - panelMinY
         } else {
             panelW = cardWidth
             panelMinY = min(tMinY, pMinY, cMinY)
-            panelH = max(tMinY + tabSize.height, pMinY + peekSize.height, cMinY + cH) - panelMinY
+            panelH = max(tMinY + edgeView.tabSize.height, pMinY + edgeView.peekSize.height, cMinY + cH) - panelMinY
         }
         edgeView.tabLocalMinY = tMinY - panelMinY
         edgeView.peekLocalMinY = pMinY - panelMinY
@@ -1042,9 +1077,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         preferredScreenID = screenID(screen)
         let newOnLeft = mouse.x < screen.frame.midX
         if edgeView.onLeft != newOnLeft { edgeView.onLeft = newOnLeft }
-        let newTabMinY = startedDragFromExpanded ? (mouse.y - tabSize.height / 2) : (dragStartTabMinY + (mouse.y - dragStartMouse.y))
+        let newTabMinY = startedDragFromExpanded ? (mouse.y - edgeView.tabSize.height / 2) : (dragStartTabMinY + (mouse.y - dragStartMouse.y))
         let vis = screen.visibleFrame
-        let usable = max(1, vis.height - 2 * screenMargin - tabSize.height)
+        let usable = max(1, vis.height - 2 * screenMargin - edgeView.tabSize.height)
         yFraction = clamp((newTabMinY - vis.minY - screenMargin) / usable, 0, 1)
         place()
     }
@@ -1071,18 +1106,35 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc func refresh() { startReading(Array(providers.indices)) }
+    @objc func refresh() {
+        updateShown()
+        startReading(edgeView.shown)
+    }
+
+    func updateShown() {
+        let open = openProviders()
+        guard open != edgeView.shown else { return }
+        for v in [edgeView, islandView] as [FuelView] { v.shown = open }
+        updateReadTime()
+        place()
+    }
+
+    func updateReadTime() {
+        let oldest = edgeView.shown.compactMap { readAt[$0] }.min()
+        for v in [edgeView, islandView] as [FuelView] { v.updated = oldest }
+    }
 
     /// Cada leitura abre um CLI que chega a 200 MB por alguns segundos, então lê só o que aparece na tela.
-    func refreshVisible() {
+    @objc func refreshVisible() {
         guard !screenAsleep else { return }
+        updateShown()
         let visible: [Int]
         if mode == .edge || stage == .expanded {
-            visible = Array(providers.indices)
+            visible = edgeView.shown
         } else if let active = islandView.activeProviderIndex {
             visible = [active]
         } else {
-            visible = stage == .peek ? Array(providers.indices) : []
+            visible = stage == .peek ? edgeView.shown : []
         }
         startReading(visible.filter { Date().timeIntervalSince(readAt[$0] ?? .distantPast) > 120 })
     }
@@ -1099,10 +1151,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 DispatchQueue.main.async {
                     self.reading.remove(i)
                     self.readAt[i] = Date()
-                    let oldest = self.readAt.values.min()
+                    self.updateReadTime()
                     for v in [self.edgeView, self.islandView] as [FuelView] {
                         v.services[i] = s
-                        v.updated = oldest
                         if self.reading.isEmpty { v.isRefreshing = false }
                     }
                     self.place()

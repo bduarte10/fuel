@@ -40,7 +40,9 @@ Ele cuida do resto e só chama você para fazer login, se faltar algum.
 
 Em Macs com notch, o padrão é a Dynamic Island; nos outros, a aba lateral. Em tela sem notch, a ilha vira uma pílula discreta no topo.
 
-As cores mostram o que resta: verde a partir de 50%, amarelo abaixo de 50% e vermelho abaixo de 20%. Para não pesar, a ilha consulta só a IA que você está usando: ao focar o app e a cada 10 minutos. As outras são lidas quando você abre o painel. A aba lateral, que mostra todas o tempo todo, lê todas a cada 10 minutos. Com a tela apagada, nada é consultado.
+Só aparecem as IAs abertas no momento, no app ou no terminal. Se nenhuma estiver aberta, aparecem todas.
+
+As cores mostram o que resta: verde a partir de 50%, amarelo abaixo de 50% e vermelho abaixo de 20%. Para não pesar, a ilha consulta só a IA que você está usando: ao focar o app e a cada 10 minutos. As outras são lidas quando você abre o painel. A aba lateral, que fica sempre à vista, lê todas as abertas a cada 10 minutos. Com a tela apagada, nada é consultado.
 
 Pelo terminal, `defaults write local.fuel mode island` ativa a Dynamic Island e `edge` volta para a aba. Depois, reinicie o app.
 
@@ -110,7 +112,7 @@ Troque a lista pelos ids do passo 2, incluindo os que você adicionou:
 defaults write local.fuel providers -array claude copilot
 ```
 
-Não pule este passo: sem ele, aparecem os cinco prontos, mesmo os que a pessoa não usa. Para desfazer, rode `defaults delete local.fuel providers`.
+Não pule este passo: sem ele, qualquer um dos cinco prontos pode aparecer, mesmo os que a pessoa não usa. Para desfazer, rode `defaults delete local.fuel providers`.
 
 ### 5. Abrir e conferir
 
@@ -118,7 +120,7 @@ Não pule este passo: sem ele, aparecem os cinco prontos, mesmo os que a pessoa 
 pkill -x Fuel; env -i /usr/bin/open ~/Applications/Fuel.app; sleep 2; pgrep -x Fuel
 ```
 
-O último comando precisa mostrar um número. Espere uns 20 segundos e peça para a pessoa clicar no notch ou, em Macs sem notch, na aba da borda direita da tela, no meio da altura. Cada serviço escolhido deve mostrar porcentagens.
+O último comando precisa mostrar um número. Espere uns 20 segundos e peça para a pessoa clicar no notch ou, em Macs sem notch, na aba da borda direita da tela, no meio da altura. Só aparecem os serviços abertos, no app ou no terminal, então abra antes cada um dos escolhidos. Cada um deve mostrar porcentagens.
 
 | Mensagem no painel | O que fazer |
 |---|---|
@@ -133,7 +135,7 @@ Para terminar, avise a pessoa que "Abrir ao iniciar o Mac" fica no botão direit
 
 ### Adicionar outro serviço
 
-Cada arquivo executável em `~/.config/fuel` vira um serviço no painel. O nome do arquivo é o nome que aparece, e o id é esse nome em minúsculas. Se houver um app com o mesmo nome em `/Applications`, o ícone dele é usado.
+Cada arquivo executável em `~/.config/fuel` vira um serviço no painel. O nome do arquivo é o nome que aparece, e o id é esse nome em minúsculas. Se houver um app com o mesmo nome em `/Applications`, o ícone dele é usado e o serviço só aparece com ele aberto.
 
 Com uns seis serviços o painel pode passar da altura da tela, então adicione só os que a pessoa acompanha.
 
