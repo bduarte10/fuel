@@ -19,7 +19,7 @@ Ele cuida do resto e só chama você para fazer login, se faltar algum.
 ## Usar
 
 - **Passe o mouse** na aba ou na ilha para ver a prévia com a % restante; **clique** para abrir o painel completo.
-- **Modo Dynamic Island**: clique com o botão direito para alternar entre **Aba lateral** e **Dynamic Island**. Ela fica recolhida no notch do MacBook (ou como uma pílula discreta em telas sem notch); ao abrir ou focar um app de IA, mostra o ícone e a % por alguns segundos e volta a recolher — passando o mouse reabre (e no clique abre o painel completo).
+- **Modo Dynamic Island**: é o padrão em Macs com notch; nos outros, o padrão é a **Aba lateral**. Clique com o botão direito para alternar entre os dois. A ilha fica recolhida no notch do MacBook (ou como uma pílula discreta em telas sem notch); ao abrir ou focar um app de IA, mostra o ícone e a % por alguns segundos e volta a recolher — passando o mouse reabre (e no clique abre o painel completo).
 - **Arraste** a aba lateral para subir ou descer pela borda, ou puxar para o outro lado e para outro monitor.
 - **Clique com o botão direito** para atualizar, trocar o modo, mudar de lado ou monitor, centralizar na vertical, abrir junto com o Mac ou sair.
 - As cores mostram o que resta: verde a partir de 50%, amarelo abaixo de 50% e vermelho abaixo de 20%.
@@ -101,7 +101,7 @@ Não pule este passo: sem ele, aparecem os quatro prontos, mesmo os que a pessoa
 pkill -x Fuel; env -i /usr/bin/open ~/Applications/Fuel.app; sleep 2; pgrep -x Fuel
 ```
 
-O último comando precisa mostrar um número. Espere uns 20 segundos e peça para a pessoa passar o mouse na borda direita da tela, no meio da altura. Cada serviço escolhido deve mostrar porcentagens.
+O último comando precisa mostrar um número. Espere uns 20 segundos e peça para a pessoa clicar no notch ou, em Macs sem notch, na aba da borda direita da tela, no meio da altura. Cada serviço escolhido deve mostrar porcentagens.
 
 | Mensagem no painel | O que fazer |
 |---|---|
@@ -112,7 +112,7 @@ O último comando precisa mostrar um número. Espere uns 20 segundos e peça par
 | Arquivo do Muse não encontrado | Veja [Conectar o Muse](#conectar-o-muse) |
 | Aguardando o Muse atualizar, ou o serviço | O limite renovou e a fonte ainda traz o número antigo |
 
-Para terminar, avise a pessoa que "Abrir ao iniciar o Mac" fica no botão direito da aba.
+Para terminar, avise a pessoa que "Abrir ao iniciar o Mac" fica no botão direito da aba ou da ilha.
 
 ### Adicionar outro serviço
 
@@ -158,7 +158,7 @@ git -C ~/Developer/fuel pull && ~/Developer/fuel/build.sh && pkill -x Fuel; env 
 
 ### Remover
 
-Se "Abrir ao iniciar o Mac" estiver ligado, desligue antes no botão direito da aba.
+Se "Abrir ao iniciar o Mac" estiver ligado, desligue antes no botão direito da aba ou da ilha.
 
 ```bash
 pkill -x Fuel; rm -rf ~/Applications/Fuel.app; defaults delete local.fuel

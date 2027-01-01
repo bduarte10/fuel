@@ -687,6 +687,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if let raw = d.string(forKey: "mode"), let saved = DisplayMode(rawValue: raw) {
             mode = saved
+        } else if NSScreen.screens.contains(where: { $0.safeAreaInsets.top > 0 }) {
+            mode = .island
         }
         contextMenu.delegate = self
         for v in [edgeView, islandView] as [FuelView] {
