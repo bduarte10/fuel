@@ -1,12 +1,25 @@
+<div align="center">
+
+<img src="docs/icone.png" width="96" alt="Ícone do Fuel">
+
 # Fuel
 
-Uma abinha na lateral do Mac que mostra quanto ainda resta dos seus limites de IA. Passe o mouse e veja todos os serviços que você usa em um lugar só.
+**Seus limites de IA no notch do Mac.**
+
+Veja quanto ainda resta no Claude, no Copilot e nos outros antes de ficar sem.
+
+<img src="docs/fuel.webp" width="100%" alt="O notch mostra o ícone e a % restante ao abrir o Claude, o Antigravity e o Copilot; o clique abre o painel com todos os limites; a aba lateral mostra os mesmos dados">
+
+Grátis · Código aberto · macOS 13 ou mais novo
+
+</div>
+
+- **Aparece na hora certa.** Você abre um app de IA e o notch mostra quanto resta. Segundos depois, some sozinho.
+- **Tudo em um clique.** O painel traz cada limite e quando ele renova.
+- **No notch ou na lateral.** Se o seu Mac não tem notch, o Fuel vira uma aba discreta na borda da tela.
+- **Leve e sem senha.** O app tem menos de 1 MB, usa cerca de 20 MB de memória e aproveita o login que já está no seu Mac.
 
 Claude, Antigravity, Copilot e Muse já vêm prontos. Usa outro? O seu agente [adiciona](#adicionar-outro-serviço) na instalação.
-
-<img src="docs/painel.png" width="268" alt="Painel do Fuel com os limites restantes de cada serviço">
-
-App nativo, cerca de 20 MB de memória. Não pede senha nem guarda login: usa o que já está conectado no seu Mac.
 
 ## Instalar
 
@@ -18,15 +31,18 @@ Ele cuida do resto e só chama você para fazer login, se faltar algum.
 
 ## Usar
 
-- **Passe o mouse** na aba ou na ilha para ver a prévia com a % restante; **clique** para abrir o painel completo.
-- **Modo Dynamic Island**: é o padrão em Macs com notch; nos outros, o padrão é a **Aba lateral**. Clique com o botão direito para alternar entre os dois. A ilha fica recolhida no notch do MacBook (ou como uma pílula discreta em telas sem notch); ao abrir ou focar um app de IA, mostra o ícone e a % por alguns segundos e volta a recolher — passando o mouse reabre (e no clique abre o painel completo).
-- **Arraste** a aba lateral para subir ou descer pela borda, ou puxar para o outro lado e para outro monitor.
-- **Clique com o botão direito** para atualizar, trocar o modo, mudar de lado ou monitor, centralizar na vertical, abrir junto com o Mac ou sair.
-- As cores mostram o que resta: verde a partir de 50%, amarelo abaixo de 50% e vermelho abaixo de 20%.
+| | |
+|---|---|
+| **Passe o mouse** | Mostra a % restante, no notch ou na aba |
+| **Clique** | Abre o painel completo |
+| **Clique com o botão direito** | Atualiza, alterna entre **Dynamic Island** e **Aba lateral**, muda de lado ou de monitor, centraliza na vertical, abre junto com o Mac ou sai |
+| **Arraste a aba** | Sobe, desce, troca de lado ou de monitor |
 
-Pelo terminal, você também pode ativar a Dynamic Island com `defaults write local.fuel mode island` (ou voltar com `edge`) e reiniciar o app.
+Em Macs com notch, o padrão é a Dynamic Island; nos outros, a aba lateral. Em tela sem notch, a ilha vira uma pílula discreta no topo.
 
-Os dados são atualizados a cada 10 minutos, ou ao abrir o painel se tiverem mais de 2.
+As cores mostram o que resta: verde a partir de 50%, amarelo abaixo de 50% e vermelho abaixo de 20%. Os dados são atualizados a cada 10 minutos, ou ao abrir o painel se tiverem mais de 2.
+
+Pelo terminal, `defaults write local.fuel mode island` ativa a Dynamic Island e `edge` volta para a aba. Depois, reinicie o app.
 
 ---
 
