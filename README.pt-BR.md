@@ -21,7 +21,7 @@ Grátis · Código aberto · macOS 13 ou mais novo
 - **No notch ou na lateral.** Se o seu Mac não tem notch, o Fuel vira uma aba discreta na borda da tela.
 - **Leve e sem senha.** O app tem menos de 1 MB, usa cerca de 25 MB de memória e aproveita o login que já está no seu Mac.
 
-Claude, Codex, Antigravity, Copilot e Muse já vêm prontos. Usa outro? O seu agente [adiciona](#adicionar-outro-serviço) na instalação.
+Claude, Codex, Antigravity, Copilot, Muse, Muse Code, Grok e MiniMax já vêm prontos. Usa outro? O seu agente [adiciona](#adicionar-outro-serviço) na instalação.
 
 ## Instalar
 
@@ -42,7 +42,7 @@ Ele cuida do resto e só chama você para fazer login, se faltar algum.
 
 Em Macs com notch, o padrão é a Dynamic Island; nos outros, a aba lateral. Em tela sem notch, a ilha vira uma pílula discreta no topo.
 
-Só aparecem as IAs abertas no momento, no app ou no terminal. Se nenhuma estiver aberta, aparecem todas.
+Só aparecem as IAs abertas no momento, no app ou no terminal. Se nenhuma estiver aberta, aparecem todas. O MiniMax é usado dentro de outras ferramentas, então aparece sempre, a não ser que o app dele esteja instalado.
 
 As cores mostram o que resta: verde a partir de 50%, amarelo abaixo de 50% e vermelho abaixo de 20%. Para não pesar, a ilha consulta só a IA que você está usando: ao focar o app e a cada 10 minutos. As outras são lidas quando você abre o painel. A aba lateral, que fica sempre à vista, lê todas as abertas a cada 10 minutos. Com a tela apagada, nada é consultado.
 
@@ -82,6 +82,9 @@ Estes já vêm prontos. Teste só os que ela citou. Para qualquer outro, veja [A
 | `antigravity` | `agy usage --json` | `command.data.groups` tem itens | [Instale](https://antigravity.google/docs/cli/install) e peça para a pessoa abrir `agy` e entrar |
 | `copilot` | `gh api /copilot_internal/user --jq .quota_snapshots` | Mostra `premium_interactions` | [Instale](https://cli.github.com) e peça para a pessoa rodar `gh auth login` com a conta que tem o Copilot |
 | `muse` | `cat ~/Developer/muse-quota/quota.json` | Mostra `weekly_usage_percent` | Veja [Conectar o Muse](#conectar-o-muse) |
+| `muse-code` | `muse --help` e, só se ele listar o comando `usage`, `muse usage --json` | `allowance` tem `window` ou `weekly` | Instale com `brew install --cask muse-code`, ou atualize para a 1.4.13 ou mais nova, e peça para a pessoa rodar `muse login`. Não rode `muse usage` em versões antigas: elas podem enviar isso ao modelo como pergunta |
+| `grok` | `grok usage --json` | `status` é `ok` e `usedPercent` aparece | Precisa da versão 2. [Instale](https://docs.grok.com/build/whats-new) ou rode `grok update --channel unified`, e peça para a pessoa rodar `grok login` |
+| `minimax` | `mmx quota show --output json` | `model_remains` tem itens | [Instale](https://github.com/MiniMax-AI/cli) e peça para a pessoa rodar `mmx auth login` e escolher OAuth. Chave de API avulsa não tem esses limites |
 
 O Fuel não herda o PATH nem as variáveis do seu shell. Rode cada teste no mesmo ambiente dele, com este começo:
 
@@ -114,7 +117,7 @@ Troque a lista pelos ids do passo 2, incluindo os que você adicionou:
 defaults write local.fuel providers -array claude copilot
 ```
 
-Não pule este passo: sem ele, qualquer um dos cinco prontos pode aparecer, mesmo os que a pessoa não usa. Para desfazer, rode `defaults delete local.fuel providers`.
+Não pule este passo: sem ele, os serviços prontos podem aparecer mesmo que a pessoa não use. Muse Code, Grok e MiniMax são a exceção: só aparecem se o CLI estiver instalado. Para desfazer, rode `defaults delete local.fuel providers`.
 
 ### 5. Abrir e conferir
 
@@ -131,6 +134,7 @@ O último comando precisa mostrar um número. Espere uns 20 segundos e peça par
 | Nenhum limite informado | A conta não tem plano com limite, ou o formato do CLI mudou |
 | Resposta em formato inesperado | O formato mudou. Abra uma issue sem dados da conta |
 | Arquivo do Muse não encontrado | Veja [Conectar o Muse](#conectar-o-muse) |
+| Atualize o Muse Code | Atualize o CLI `muse` para a 1.4.13 ou mais nova |
 | Aguardando o Muse atualizar, ou o serviço | O limite renovou e a fonte ainda traz o número antigo |
 
 Para terminar, avise a pessoa que "Abrir ao iniciar o Mac" fica no botão direito da aba ou da ilha.
@@ -165,7 +169,7 @@ env -i HOME="$HOME" USER="$USER" PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/l
 
 ### Conectar o Muse
 
-O Muse não tem CLI. Quem grava o uso é o próprio Muse, por uma tarefa programada no app dele para Mac. Peça para a pessoa colar isto no Muse:
+Este é o app Muse, não o Muse Code. Ele não tem CLI. Quem grava o uso é o próprio Muse, por uma tarefa programada no app dele para Mac. Peça para a pessoa colar isto no Muse:
 
 > Crie uma tarefa programada que, de hora em hora, grave o meu uso atual no arquivo ~/Developer/muse-quota/quota.json do meu Mac, neste formato: {"weekly_usage_percent": 19, "weekly_limit_resets_at": "2027-01-03T09:08:00-03:00", "updated_at": "2026-12-29T13:40:00-03:00"}. Use os valores reais, datas em ISO 8601 com fuso e sem frações de segundo. Grave uma vez agora.
 
@@ -189,4 +193,4 @@ Os serviços adicionados ficam em `~/.config/fuel`. Apague essa pasta também, s
 
 ---
 
-O Copilot é lido por um endereço interno do GitHub, sem documentação pública, e pode parar de funcionar sem aviso. O Fuel é um projeto independente, sem ligação com Anthropic, OpenAI, Google, GitHub ou Meta.
+O Copilot é lido por um endereço interno do GitHub, sem documentação pública, e pode parar de funcionar sem aviso. O Fuel é um projeto independente, sem ligação com Anthropic, OpenAI, Google, GitHub, Meta, SpaceXSI ou MiniMax.

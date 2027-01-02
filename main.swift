@@ -26,10 +26,16 @@ struct ReadError: Error {
     static let badFormat = ReadError(message: loc("Unexpected response format", "Resposta em formato inesperado"))
 }
 
+let cliFolders = ["\(NSHomeDirectory())/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+
+func isInstalled(_ command: String) -> Bool {
+    cliFolders.contains { FileManager.default.isExecutableFile(atPath: "\($0)/\(command)") }
+}
+
 /// Roda um CLI e devolve o stdout. A saída vai para arquivo, e não pipe, porque
 /// um servidor filho que herde o pipe impediria o EOF.
 /// Com `input`, a entrada fica aberta até a saída conter `reply`: o servidor do Codex sai sem responder se ela fechar antes.
-func run(_ command: String, _ args: [String] = [], input: String? = nil, reply: String = "", timeout: Double = 45) throws -> Data {
+func run(_ command: String, _ args: [String] = [], extraEnv: [String: String] = [:], input: String? = nil, reply: String = "", timeout: Double = 45) throws -> Data {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fuel", isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let file = dir.appendingPathComponent(UUID().uuidString)
@@ -43,8 +49,8 @@ func run(_ command: String, _ args: [String] = [], input: String? = nil, reply: 
     // Quem abre o Fuel pelo terminal passa a ele tokens e chaves, que trocariam a conta lida pelos CLIs.
     var env = ProcessInfo.processInfo.environment.filter { ["USER", "LOGNAME", "TMPDIR", "LANG"].contains($0.key) }
     env["HOME"] = NSHomeDirectory()
-    env["PATH"] = "\(NSHomeDirectory())/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-    p.environment = env
+    env["PATH"] = cliFolders.joined(separator: ":")
+    p.environment = env.merging(extraEnv) { $1 }
     let out = try FileHandle(forWritingTo: file)
     defer { try? out.close() }
     let stdin = input.map { _ in Pipe() }
@@ -203,6 +209,86 @@ func readMuse() throws -> [Quota] {
                   remaining: max(0, min(1, 1 - used / 100)), reset: reset, window: 7 * 86400)]
 }
 
+/// Só o CLI 2.x responde; o 1.x sai com erro.
+func readGrok() throws -> [Quota] {
+    let root = try json(run("grok", ["usage", "--json"]))
+    guard let status = root["status"] as? String else { throw ReadError.badFormat }
+    guard status == "ok" else { return [] }
+    if let failure = root["partialFailure"], !(failure is NSNull) {
+        throw ReadError(message: loc("Waiting for the service to update", "Aguardando o serviço atualizar"))
+    }
+    guard let used = root["usedPercent"] as? Double else { throw ReadError.badFormat }
+    let label: String
+    var window: TimeInterval?
+    switch root["period"] as? String {
+    case "weekly": label = loc("Weekly", "Semana"); window = 7 * 86400
+    case "monthly": label = loc("Monthly", "Mês")
+    default: label = loc("Limit", "Limite")
+    }
+    return [Quota(label: label, remaining: max(0, min(1, 1 - used / 100)),
+                  reset: (root["resetsAt"] as? String).flatMap(ISO8601DateFormatter().date), window: window)]
+}
+
+func readMuseCode() throws -> [Quota] {
+    let env = ["MUSE_LOGIN": "0", "MUSE_NO_AUTO_UPDATE": "1"]
+    // Antes da 1.4.13, `usage` seria enviado ao modelo como pergunta e gastaria o limite.
+    let help = String(decoding: try run("muse", ["--help"], extraEnv: env), as: UTF8.self)
+    guard help.range(of: #"(?m)^\s+usage\s"#, options: .regularExpression) != nil else {
+        throw ReadError(message: loc("Update Muse Code", "Atualize o Muse Code"))
+    }
+    let root = try json(run("muse", ["usage", "--json"], extraEnv: env))
+    guard root["schemaVersion"] as? Int == 1 else { throw ReadError.badFormat }
+    guard let allowance = root["allowance"] as? [String: Any] else {
+        if root["reason"] as? String == "not_logged_in" {
+            throw ReadError(message: loc("No response. Check your login", "Sem resposta. Confira o login"))
+        }
+        return []
+    }
+    return [("window", 300), ("weekly", 10080)].compactMap { key, defaultMinutes in
+        guard let w = allowance[key] as? [String: Any], let used = w["usedPercent"] as? Double else { return nil }
+        let minutes = w["windowDurationMins"] as? Int ?? defaultMinutes
+        return Quota(label: key == "weekly" ? loc("Weekly", "Semana") : loc("Session (\(minutes / 60)h)", "Sessão (\(minutes / 60)h)"),
+                     remaining: max(0, min(1, 1 - used / 100)),
+                     reset: dateFromMilliseconds(w["resetsAtMs"]), window: Double(minutes) * 60)
+    }
+}
+
+func dateFromMilliseconds(_ value: Any?) -> Date? {
+    guard let ms = value as? Double, ms > 0 else { return nil }
+    return Date(timeIntervalSince1970: ms / 1000)
+}
+
+func readMiniMax() throws -> [Quota] {
+    let root = try json(run("mmx", ["quota", "show", "--output", "json"]))
+    // Com chave de API avulsa, o CLI devolve o saldo em dinheiro, que não é um limite.
+    guard let models = root["model_remains"] as? [[String: Any]] else { return [] }
+    // Vídeo, imagem e voz têm cotas próprias, que zeradas deixariam o MiniMax em 0% mesmo com texto sobrando.
+    guard let m = models.first(where: {
+        let name = $0["model_name"] as? String ?? ""
+        return name == "general" || name.hasPrefix("MiniMax-M")
+    }) else { return [] }
+    func isUnlimited(_ key: String) -> Bool { m["\(key)_status"] as? Int == 3 }
+    func total(_ key: String) -> Double { m["\(key)_total_count"] as? Double ?? 0 }
+    let windows = [("current_interval", "start_time", "end_time"), ("current_weekly", "weekly_start_time", "weekly_end_time")]
+    // Sem limite nas duas janelas e sem total é como a API marca um modelo fora do plano.
+    if windows.allSatisfy({ isUnlimited($0.0) && total($0.0) == 0 }) { return [] }
+    return windows.compactMap { key, startKey, endKey in
+        let reset = dateFromMilliseconds(m[endKey])
+        let window = dateFromMilliseconds(m[startKey]).flatMap { start in reset.map { $0.timeIntervalSince(start) } }
+        let hours = Int((window ?? 0) / 3600)
+        let label = key == "current_weekly" ? loc("Weekly", "Semana")
+            : hours > 0 ? loc("Session (\(hours)h)", "Sessão (\(hours)h)") : loc("Session", "Sessão")
+        if isUnlimited(key) { return Quota(label: loc("\(label) (unlimited)", "\(label) (ilimitado)"), remaining: 1, reset: nil) }
+        let remaining: Double
+        if let percent = m["\(key)_remaining_percent"] as? Double { remaining = percent / 100 }
+        // Sem a porcentagem, o campo "usage_count" traz o que resta, e não o que foi usado.
+        else if let count = m["\(key)_usage_count"] as? Double, total(key) > 0 { remaining = count / total(key) }
+        else { return nil }
+        let boost = key == "current_weekly" ? (m["weekly_boost_permille"] as? Double ?? 1000) / 1000 : 1
+        return Quota(label: label, remaining: max(0, min(1, remaining * boost)), reset: reset, window: window)
+    }
+}
+
 /// Script da pessoa. Escreve {"quotas": [{"label": "Semana", "remaining": 72, "resets_at": "2027-01-03T09:00:00-03:00"}]}.
 func readCustom(_ path: String) throws -> [Quota] {
     guard let quotas = try json(run(path))["quotas"] as? [[String: Any]] else {
@@ -228,7 +314,10 @@ struct Provider {
     let id: String, name: String, app: String
     var bundleIDs: [String] = []
     var appNames: [String] = []
+    /// Nome do processo no terminal. Quando o CLI é um link, é o nome do arquivo de destino.
     var cli: String?
+    /// Sem serviços escolhidos, este só entra na lista se o comando existir no Mac.
+    var requires: String?
     let read: () throws -> [Quota]
 }
 
@@ -266,13 +355,25 @@ let allProviders = [
              bundleIDs: ["com.meta.endo"],
              appNames: ["Muse"],
              read: readMuse),
+    Provider(id: "grok", name: "Grok", app: "Grok",
+             cli: "agent-host",
+             requires: "grok",
+             read: readGrok),
+    Provider(id: "muse-code", name: "Muse Code", app: "Muse Code",
+             cli: "muse",
+             requires: "muse",
+             read: readMuseCode),
+    // No terminal, o mmx aparece como "node".
+    Provider(id: "minimax", name: "MiniMax", app: "MiniMax",
+             requires: "mmx",
+             read: readMiniMax),
 ] + customProviders
 
-/// `defaults write local.fuel providers -array claude copilot` escolhe o que aparece. Sem isso, aparecem todos.
+/// `defaults write local.fuel providers -array claude copilot` escolhe o que aparece. Sem isso, aparecem todos os disponíveis.
 let providers: [Provider] = {
     let ids = UserDefaults.standard.stringArray(forKey: "providers") ?? []
     let chosen = allProviders.filter { ids.contains($0.id) }
-    return chosen.isEmpty ? allProviders : chosen
+    return chosen.isEmpty ? allProviders.filter { $0.requires.map(isInstalled) ?? true } : chosen
 }()
 
 func providerIndex(for app: NSRunningApplication?) -> Int? {
@@ -311,9 +412,10 @@ func terminalCommands() -> Set<String> {
 func openProviders() -> [Int] {
     let apps = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited }.compactMap(providerIndex))
     let commands = terminalCommands()
+    func isRunning(_ cli: String) -> Bool { commands.contains { $0 == cli || $0.hasPrefix(cli + "-") } }
     let open = providers.indices.filter { i in
         // Um script sem app no Mac não tem como estar fechado.
-        apps.contains(i) || providers[i].cli.map(commands.contains) ?? (providerIcons[i] == nil)
+        apps.contains(i) || providers[i].cli.map(isRunning) ?? (providerIcons[i] == nil)
     }
     return open.isEmpty ? Array(providers.indices) : open
 }
