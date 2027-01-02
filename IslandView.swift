@@ -676,7 +676,7 @@ final class IslandView: NSView, FuelView {
 
             var y = headY + 26
             if s.quotas.isEmpty {
-                drawText(s.error ?? "Consultando…", NSRect(x: cardRect.minX + padX, y: y, width: innerW, height: 16),
+                drawText(s.error ?? loc("Checking…", "Consultando…"), NSRect(x: cardRect.minX + padX, y: y, width: innerW, height: 16),
                          size: 11.5, alpha: 0.65)
             }
             for q in s.quotas {
@@ -713,11 +713,11 @@ final class IslandView: NSView, FuelView {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
         let footerLeft = isRefreshing
-            ? "% restante · atualizando…"
-            : "% restante" + (updated.map { " · atualizado \(f.string(from: $0))" } ?? "")
+            ? loc("% left · updating…", "% restante · atualizando…")
+            : loc("% left", "% restante") + (updated.map { loc(" · updated \(f.string(from: $0))", " · atualizado \(f.string(from: $0))") } ?? "")
         drawText(footerLeft, NSRect(x: 15, y: footerY, width: size.width - 90, height: 14), size: 10.5, alpha: 0.52)
         if hasAnyPace {
-            drawText("│ ritmo", NSRect(x: size.width - 75, y: footerY, width: 60, height: 14), size: 10.5, alpha: 0.45, align: .right)
+            drawText(loc("│ pace", "│ ritmo"), NSRect(x: size.width - 75, y: footerY, width: 60, height: 14), size: 10.5, alpha: 0.45, align: .right)
         }
     }
 
@@ -810,8 +810,8 @@ final class IslandView: NSView, FuelView {
     override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
     override func accessibilityValue() -> Any? {
         shownServices.map { s in
-            s.name + ": " + (s.quotas.isEmpty ? (s.error ?? "consultando")
-                : s.quotas.map { "\($0.label) \(Int(($0.remaining * 100).rounded()))% restante" + ($0.reset.map { ", renova em \(until($0))" } ?? "") }.joined(separator: ", "))
+            s.name + ": " + (s.quotas.isEmpty ? (s.error ?? loc("checking", "consultando"))
+                : s.quotas.map { "\($0.label) \(Int(($0.remaining * 100).rounded()))% " + loc("left", "restante") + ($0.reset.map { loc(", resets in \(until($0))", ", renova em \(until($0))") } ?? "") }.joined(separator: ", "))
         }.joined(separator: ". ")
     }
 }

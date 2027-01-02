@@ -1,6 +1,10 @@
 import AppKit
 import ServiceManagement
 
+/// Português se for o primeiro idioma do Mac; inglês nos demais.
+let inPortuguese = Locale.preferredLanguages.first?.hasPrefix("pt") ?? false
+func loc(_ en: String, _ pt: String) -> String { inPortuguese ? pt : en }
+
 // MARK: - Dados
 
 struct Quota {
@@ -19,7 +23,7 @@ struct Service {
 
 struct ReadError: Error {
     let message: String
-    static let badFormat = ReadError(message: "Resposta em formato inesperado")
+    static let badFormat = ReadError(message: loc("Unexpected response format", "Resposta em formato inesperado"))
 }
 
 /// Roda um CLI e devolve o stdout. A saída vai para arquivo, e não pipe, porque
@@ -63,8 +67,8 @@ func run(_ command: String, _ args: [String] = [], input: String? = nil, reply: 
     }
     p.waitUntilExit()
     killer.cancel()
-    if [126, 127].contains(p.terminationStatus) { throw ReadError(message: "Comando não encontrado") }
-    guard p.terminationStatus == 0 else { throw ReadError(message: "Sem resposta. Confira o login") }
+    if [126, 127].contains(p.terminationStatus) { throw ReadError(message: loc("Command not found", "Comando não encontrado")) }
+    guard p.terminationStatus == 0 else { throw ReadError(message: loc("No response. Check your login", "Sem resposta. Confira o login")) }
     return try Data(contentsOf: file)
 }
 
@@ -86,10 +90,10 @@ func readClaude() throws -> [Quota] {
         let raw = g(1)!
         let label: String
         let window: TimeInterval?
-        if raw == "session" { label = "Sessão (5h)"; window = 5 * 3600 }
-        else if raw == "week (all models)" { label = "Semana"; window = 7 * 86400 }
+        if raw == "session" { label = loc("Session (5h)", "Sessão (5h)"); window = 5 * 3600 }
+        else if raw == "week (all models)" { label = loc("Weekly", "Semana"); window = 7 * 86400 }
         else {
-            label = raw.replacingOccurrences(of: "week (", with: "Semana ").replacingOccurrences(of: ")", with: "")
+            label = raw.replacingOccurrences(of: "week (", with: loc("Weekly ", "Semana ")).replacingOccurrences(of: ")", with: "")
             window = raw.hasPrefix("week") ? 7 * 86400 : nil
         }
         return Quota(label: label, remaining: max(0, 1 - Double(g(2)!)! / 100),
@@ -121,18 +125,18 @@ func readCodex() throws -> [Quota] {
         """, reply: #""id":2"#)
     let messages = data.split(separator: UInt8(ascii: "\n")).compactMap { try? json(Data($0)) }
     guard let answer = messages.first(where: { $0["id"] as? Int == 2 }) else { throw ReadError.badFormat }
-    if answer["error"] != nil { throw ReadError(message: "Sem resposta. Confira o login") }
+    if answer["error"] != nil { throw ReadError(message: loc("No response. Check your login", "Sem resposta. Confira o login")) }
     guard let limits = (answer["result"] as? [String: Any])?["rateLimits"] as? [String: Any] else { throw ReadError.badFormat }
     return ["primary", "secondary"].compactMap { key in
         guard let w = limits[key] as? [String: Any], let used = w["usedPercent"] as? Double else { return nil }
         let minutes = w["windowDurationMins"] as? Int
         let label: String
         switch minutes {
-        case 10080: label = "Semana"
-        case 43200: label = "Mês"
-        case let m? where m < 1440: label = "Sessão (\(m / 60)h)"
-        case let m?: label = "\(m / 1440) dias"
-        case nil: label = "Limite"
+        case 10080: label = loc("Weekly", "Semana")
+        case 43200: label = loc("Monthly", "Mês")
+        case let m? where m < 1440: label = loc("Session (\(m / 60)h)", "Sessão (\(m / 60)h)")
+        case let m?: label = loc("\(m / 1440) days", "\(m / 1440) dias")
+        case nil: label = loc("Limit", "Limite")
         }
         return Quota(label: label, remaining: max(0, min(1, 1 - used / 100)),
                      reset: (w["resetsAt"] as? Double).map(Date.init(timeIntervalSince1970:)),
@@ -156,7 +160,7 @@ func readAntigravity() throws -> [Quota] {
             else if window.hasSuffix("h"), let n = Int(window.dropLast()) { duration = Double(n) * 3600 }
             else if window.hasSuffix("d"), let n = Int(window.dropLast()) { duration = Double(n) * 86400 }
             else { duration = nil }
-            return Quota(label: "\(name) \(window == "weekly" ? "semana" : window)", remaining: r,
+            return Quota(label: "\(name) \(window == "weekly" ? loc("weekly", "semana") : window)", remaining: r,
                          reset: (b["reset_time"] as? String).flatMap(iso.date), window: duration)
         }
     }
@@ -174,7 +178,7 @@ func readCopilot() throws -> [Quota] {
     let monthWindow = Double(monthDays) * 86400
     return [("premium_interactions", "Premium"), ("chat", "Chat"), ("completions", "Autocomplete")].compactMap { key, label in
         guard let s = snaps[key], let pct = s["percent_remaining"] as? Double else { return nil }
-        if s["unlimited"] as? Bool == true { return Quota(label: "\(label) (ilimitado)", remaining: 1, reset: nil) }
+        if s["unlimited"] as? Bool == true { return Quota(label: loc("\(label) (unlimited)", "\(label) (ilimitado)"), remaining: 1, reset: nil) }
         guard s["has_quota"] as? Bool != false else { return nil }
         return Quota(label: label, remaining: max(0, min(1, pct / 100)), reset: reset, window: monthWindow)
     }
@@ -184,7 +188,7 @@ func readCopilot() throws -> [Quota] {
 func readMuse() throws -> [Quota] {
     let path = NSHomeDirectory() + "/Developer/muse-quota/quota.json"
     guard let data = FileManager.default.contents(atPath: path) else {
-        throw ReadError(message: "Arquivo do Muse não encontrado")
+        throw ReadError(message: loc("Muse file not found", "Arquivo do Muse não encontrado"))
     }
     let root = try json(data)
     let iso = ISO8601DateFormatter()
@@ -193,9 +197,9 @@ func readMuse() throws -> [Quota] {
         throw ReadError.badFormat
     }
     let reset = date("weekly_limit_resets_at")
-    if let reset, reset < Date() { throw ReadError(message: "Aguardando o Muse atualizar") }
+    if let reset, reset < Date() { throw ReadError(message: loc("Waiting for Muse to update", "Aguardando o Muse atualizar")) }
     let hours = Int(-updated.timeIntervalSinceNow / 3600)
-    return [Quota(label: hours >= 2 ? "Semana (há \(hours)h)" : "Semana",
+    return [Quota(label: hours >= 2 ? loc("Weekly (\(hours)h ago)", "Semana (há \(hours)h)") : loc("Weekly", "Semana"),
                   remaining: max(0, min(1, 1 - used / 100)), reset: reset, window: 7 * 86400)]
 }
 
@@ -212,7 +216,7 @@ func readCustom(_ path: String) throws -> [Quota] {
         var reset: Date?
         if let raw = q["resets_at"] as? String {
             guard let date = iso.date(from: raw) else { throw ReadError.badFormat }
-            if date < Date() { throw ReadError(message: "Aguardando o serviço atualizar") }
+            if date < Date() { throw ReadError(message: loc("Waiting for the service to update", "Aguardando o serviço atualizar")) }
             reset = date
         }
         let window = (q["window_hours"] as? Double).map { $0 * 3600 }
@@ -318,9 +322,9 @@ func read(_ i: Int) -> Service {
     var s = Service(name: providers[i].name)
     do {
         s.quotas = try providers[i].read()
-        if s.quotas.isEmpty { s.error = "Nenhum limite informado" }
+        if s.quotas.isEmpty { s.error = loc("No limits reported", "Nenhum limite informado") }
     } catch {
-        s.error = (error as? ReadError)?.message ?? "Falha ao consultar"
+        s.error = (error as? ReadError)?.message ?? loc("Could not check", "Falha ao consultar")
     }
     return s
 }
@@ -611,7 +615,7 @@ final class EdgeView: NSView, FuelView {
             text(s.name, NSRect(x: titleX, y: y, width: w - titleX + x, height: 18), size: 13, weight: .semibold)
             y += 28
             if s.quotas.isEmpty {
-                text(s.error ?? "Consultando…", NSRect(x: x, y: y, width: w, height: 16), alpha: 0.7)
+                text(s.error ?? loc("Checking…", "Consultando…"), NSRect(x: x, y: y, width: w, height: 16), alpha: 0.7)
             }
             for q in s.quotas {
                 text(q.label, NSRect(x: x, y: y, width: 120, height: 16), alpha: 0.85)
@@ -638,8 +642,8 @@ final class EdgeView: NSView, FuelView {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
         let footer = isRefreshing
-            ? "% restante · atualizando…"
-            : "% restante" + (updated.map { " · atualizado \(f.string(from: $0))" } ?? "")
+            ? loc("% left · updating…", "% restante · atualizando…")
+            : loc("% left", "% restante") + (updated.map { loc(" · updated \(f.string(from: $0))", " · atualizado \(f.string(from: $0))") } ?? "")
         text(footer, NSRect(x: x, y: top, width: w, height: 15), size: 11, alpha: 0.6)
     }
 
@@ -647,8 +651,8 @@ final class EdgeView: NSView, FuelView {
     override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
     override func accessibilityValue() -> Any? {
         shownServices.map { s in
-            s.name + ": " + (s.quotas.isEmpty ? (s.error ?? "consultando")
-                : s.quotas.map { "\($0.label) \(Int(($0.remaining * 100).rounded()))% restante" + ($0.reset.map { ", renova em \(until($0))" } ?? "") }.joined(separator: ", "))
+            s.name + ": " + (s.quotas.isEmpty ? (s.error ?? loc("checking", "consultando"))
+                : s.quotas.map { "\($0.label) \(Int(($0.remaining * 100).rounded()))% " + loc("left", "restante") + ($0.reset.map { loc(", resets in \(until($0))", ", renova em \(until($0))") } ?? "") }.joined(separator: ", "))
         }.joined(separator: ". ")
     }
 }
@@ -1173,17 +1177,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.tag = tag
         }
         if !reading.isEmpty {
-            add("Atualizando…", nil)
+            add(loc("Updating…", "Atualizando…"), nil)
         } else {
-            add("Atualizar agora", #selector(refresh))
+            add(loc("Refresh now", "Atualizar agora"), #selector(refresh))
         }
         menu.addItem(.separator())
-        add("Aba lateral", #selector(selectEdgeMode), on: mode == .edge)
+        add(loc("Side tab", "Aba lateral"), #selector(selectEdgeMode), on: mode == .edge)
         add("Dynamic Island", #selector(selectIslandMode), on: mode == .island)
         menu.addItem(.separator())
         if mode == .edge {
-            add("Mostrar à esquerda", #selector(toggleSide), on: edgeView.onLeft)
-            add("Centralizar na vertical", #selector(centerVertical))
+            add(loc("Show on the left", "Mostrar à esquerda"), #selector(toggleSide), on: edgeView.onLeft)
+            add(loc("Center vertically", "Centralizar na vertical"), #selector(centerVertical))
         } else if NSScreen.screens.count > 1 {
             let currentID = activeScreen().flatMap(screenID)
             for screen in NSScreen.screens {
@@ -1191,9 +1195,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 add(screen.localizedName, #selector(selectIslandScreen(_:)), on: id == currentID, tag: Int(id))
             }
         }
-        add("Abrir ao iniciar o Mac", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
+        add(loc("Open at login", "Abrir ao iniciar o Mac"), #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         menu.addItem(.separator())
-        add("Sair", #selector(quit))
+        add(loc("Quit", "Sair"), #selector(quit))
     }
     func menuWillOpen(_ menu: NSMenu) {
         menuOpen = true

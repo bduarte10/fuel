@@ -1,190 +1,194 @@
 <div align="center">
 
-<img src="docs/icone.png" width="96" alt="Ícone do Fuel">
+<img src="docs/icone.png" width="96" alt="Fuel icon">
 
 # Fuel
 
-**Seus limites de IA no notch do Mac.**
+**Your AI limits in your Mac's notch.**
 
-Veja quanto ainda resta no Claude, no Copilot e nos outros antes de ficar sem.
+See how much you have left on Claude, Copilot and the others before you run out.
 
-<img src="docs/fuel.webp" width="100%" alt="O notch mostra o ícone e a % restante ao abrir o Claude, o Antigravity e o Copilot; o clique abre o painel com todos os limites; a aba lateral mostra os mesmos dados">
+<img src="docs/fuel-en.webp" width="100%" alt="The notch shows the icon and the % left when Claude, Antigravity and Copilot are opened; a click opens the panel with every limit; the side tab shows the same data">
 
-Grátis · Código aberto · macOS 13 ou mais novo
+Free · Open source · macOS 13 or later
+
+**English** · [Português](README.pt-BR.md)
 
 </div>
 
-- **Aparece na hora certa.** Você abre um app de IA e o notch mostra quanto resta. Segundos depois, some sozinho.
-- **Tudo em um clique.** O painel traz cada limite e quando ele renova.
-- **No notch ou na lateral.** Se o seu Mac não tem notch, o Fuel vira uma aba discreta na borda da tela.
-- **Leve e sem senha.** O app tem menos de 1 MB, usa cerca de 20 MB de memória e aproveita o login que já está no seu Mac.
+- **Shows up at the right time.** Open an AI app and the notch shows how much is left. A few seconds later, it hides on its own.
+- **Everything in one click.** The panel lists each limit and when it resets.
+- **In the notch or on the side.** If your Mac has no notch, Fuel becomes a small tab on the edge of the screen.
+- **Light, with no password.** The app is under 1 MB, uses about 25 MB of memory and relies on the logins already on your Mac.
 
-Claude, Codex, Antigravity, Copilot e Muse já vêm prontos. Usa outro? O seu agente [adiciona](#adicionar-outro-serviço) na instalação.
+Claude, Codex, Antigravity, Copilot and Muse work out of the box. Use something else? Your agent can [add it](#add-another-service) during the install.
 
-## Instalar
+## Install
 
-Abra o seu agente (Claude Code, Antigravity, Copilot CLI ou outro que rode comandos no Mac) e peça:
+Open your agent (Claude Code, Antigravity, Copilot CLI or any other that can run commands on your Mac) and ask:
 
-> Instale o Fuel no meu Mac seguindo o README de https://github.com/bduarte10/fuel
+> Install Fuel on my Mac following the README at https://github.com/bduarte10/fuel
 
-Ele cuida do resto e só chama você para fazer login, se faltar algum.
+It handles the rest and only calls you if a login is missing.
 
-## Usar
+## Use
 
 | | |
 |---|---|
-| **Passe o mouse** | Mostra a % restante, no notch ou na aba |
-| **Clique** | Abre o painel completo |
-| **Clique com o botão direito** | Atualiza, alterna entre **Dynamic Island** e **Aba lateral**, muda de lado ou de monitor, centraliza na vertical, abre junto com o Mac ou sai |
-| **Arraste a aba** | Sobe, desce, troca de lado ou de monitor |
+| **Hover** | Shows the % left, in the notch or on the tab |
+| **Click** | Opens the full panel |
+| **Right-click** | Refresh, switch between **Dynamic Island** and **Side tab**, change side or display, center vertically, open at login or quit |
+| **Drag the tab** | Move it up, down, to the other side or to another display |
 
-Em Macs com notch, o padrão é a Dynamic Island; nos outros, a aba lateral. Em tela sem notch, a ilha vira uma pílula discreta no topo.
+On Macs with a notch, the default is Dynamic Island; on the others, the side tab. On a display without a notch, the island becomes a small pill at the top.
 
-Só aparecem as IAs abertas no momento, no app ou no terminal. Se nenhuma estiver aberta, aparecem todas.
+Only the AIs that are open right now appear, whether in the app or in the terminal. If none is open, they all appear.
 
-As cores mostram o que resta: verde a partir de 50%, amarelo abaixo de 50% e vermelho abaixo de 20%. Para não pesar, a ilha consulta só a IA que você está usando: ao focar o app e a cada 10 minutos. As outras são lidas quando você abre o painel. A aba lateral, que fica sempre à vista, lê todas as abertas a cada 10 minutos. Com a tela apagada, nada é consultado.
+The colors show what is left: green from 50%, yellow below 50% and red below 20%. To stay light, the island only checks the AI you are using: when you focus the app and every 10 minutes. The others are read when you open the panel. The side tab, which is always visible, reads every open AI every 10 minutes. With the display off, nothing is checked.
 
-Pelo terminal, `defaults write local.fuel mode island` ativa a Dynamic Island e `edge` volta para a aba. Depois, reinicie o app.
+The interface is in Portuguese if that is your Mac's first language, and in English otherwise.
+
+From the terminal, `defaults write local.fuel mode island` turns on Dynamic Island and `edge` goes back to the tab. Restart the app afterwards.
 
 ---
 
-## Instruções para o agente
+## Instructions for the agent
 
-Siga na ordem. Regras:
+Follow them in order. Rules:
 
-- Nunca peça, leia ou copie senhas e tokens. Quem faz login é a pessoa, no fluxo oficial de cada CLI.
-- Não instale um CLI nem crie conta sem a pessoa confirmar que usa aquele serviço.
-- O Fuel não tem tela de configuração. Tudo se resolve com os comandos abaixo.
+- Never ask for, read or copy passwords or tokens. The person logs in, through each CLI's official flow.
+- Do not install a CLI or create an account unless the person confirms they use that service.
+- Fuel has no settings screen. Everything is done with the commands below.
 
-### 1. Requisitos
+### 1. Requirements
 
-macOS 13 ou mais novo e as Command Line Tools:
+macOS 13 or later and the Command Line Tools:
 
 ```bash
 sw_vers -productVersion
 xcode-select -p
 ```
 
-Se o segundo comando falhar, rode `xcode-select --install` e espere a pessoa concluir a janela que abre.
+If the second command fails, run `xcode-select --install` and wait for the person to finish in the window that opens.
 
-### 2. Escolher os serviços
+### 2. Choose the services
 
-Pergunte quais serviços de IA com limite de uso a pessoa tem. Não suponha que sejam os da imagem acima: ela pode usar só um deles, ou nenhum.
+Ask which AI services with usage limits the person has. Do not assume they are the ones in the image above: they may use only one of them, or none.
 
-Estes já vêm prontos. Teste só os que ela citou. Para qualquer outro, veja [Adicionar outro serviço](#adicionar-outro-serviço).
+These work out of the box. Test only the ones they mentioned. For any other, see [Add another service](#add-another-service).
 
-| id | Teste | Funciona se | Se falhar |
+| id | Test | It works if | If it fails |
 |---|---|---|---|
-| `claude` | `claude -p /usage --output-format json --no-session-persistence --strict-mcp-config --safe-mode < /dev/null` | `result` tem linhas como `Current session: 38% used` | [Instale](https://code.claude.com/docs/en/setup) e peça para a pessoa abrir `claude` e entrar com a assinatura. Chave de API não tem esses limites |
-| `codex` | `codex login status` | Mostra `Logged in using ChatGPT` | [Instale](https://learn.chatgpt.com/docs/codex/cli) e peça para a pessoa rodar `codex login` e entrar com a conta do ChatGPT. Chave de API não tem esses limites |
-| `antigravity` | `agy usage --json` | `command.data.groups` tem itens | [Instale](https://antigravity.google/docs/cli/install) e peça para a pessoa abrir `agy` e entrar |
-| `copilot` | `gh api /copilot_internal/user --jq .quota_snapshots` | Mostra `premium_interactions` | [Instale](https://cli.github.com) e peça para a pessoa rodar `gh auth login` com a conta que tem o Copilot |
-| `muse` | `cat ~/Developer/muse-quota/quota.json` | Mostra `weekly_usage_percent` | Veja [Conectar o Muse](#conectar-o-muse) |
+| `claude` | `claude -p /usage --output-format json --no-session-persistence --strict-mcp-config --safe-mode < /dev/null` | `result` has lines like `Current session: 38% used` | [Install it](https://code.claude.com/docs/en/setup) and ask the person to open `claude` and sign in with their subscription. API keys do not have these limits |
+| `codex` | `codex login status` | Shows `Logged in using ChatGPT` | [Install it](https://learn.chatgpt.com/docs/codex/cli) and ask the person to run `codex login` and sign in with their ChatGPT account. API keys do not have these limits |
+| `antigravity` | `agy usage --json` | `command.data.groups` has items | [Install it](https://antigravity.google/docs/cli/install) and ask the person to open `agy` and sign in |
+| `copilot` | `gh api /copilot_internal/user --jq .quota_snapshots` | Shows `premium_interactions` | [Install it](https://cli.github.com) and ask the person to run `gh auth login` with the account that has Copilot |
+| `muse` | `cat ~/Developer/muse-quota/quota.json` | Shows `weekly_usage_percent` | See [Connect Muse](#connect-muse) |
 
-O Fuel não herda o PATH nem as variáveis do seu shell. Rode cada teste no mesmo ambiente dele, com este começo:
+Fuel does not inherit your shell's PATH or variables. Run each test in the same environment it uses, with this prefix:
 
 ```bash
 env -i HOME="$HOME" USER="$USER" PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" gh api /copilot_internal/user --jq .quota_snapshots
 ```
 
-Se o teste só passar fora desse ambiente, o CLI está em outra pasta. Crie um link:
+If the test only passes outside that environment, the CLI is in another folder. Create a link:
 
 ```bash
 mkdir -p ~/.local/bin && ln -s "$(/usr/bin/which claude)" ~/.local/bin/claude
 ```
 
-Se ainda falhar por falta do `node`, como em instalações pelo nvm, crie um link para ele do mesmo jeito.
+If it still fails because `node` is missing, as with nvm installs, create a link to it the same way.
 
-### 3. Instalar
+### 3. Install
 
 ```bash
 git clone https://github.com/bduarte10/fuel.git ~/Developer/fuel
 ~/Developer/fuel/build.sh
 ```
 
-O script compila e instala em `~/Applications/Fuel.app`.
+The script compiles and installs to `~/Applications/Fuel.app`.
 
-### 4. Mostrar só os serviços escolhidos
+### 4. Show only the chosen services
 
-Troque a lista pelos ids do passo 2, incluindo os que você adicionou:
+Replace the list with the ids from step 2, including any you added:
 
 ```bash
 defaults write local.fuel providers -array claude copilot
 ```
 
-Não pule este passo: sem ele, qualquer um dos cinco prontos pode aparecer, mesmo os que a pessoa não usa. Para desfazer, rode `defaults delete local.fuel providers`.
+Do not skip this step: without it, any of the five built-in services can appear, even the ones the person does not use. To undo it, run `defaults delete local.fuel providers`.
 
-### 5. Abrir e conferir
+### 5. Open and check
 
 ```bash
 pkill -x Fuel; env -i /usr/bin/open ~/Applications/Fuel.app; sleep 2; pgrep -x Fuel
 ```
 
-O último comando precisa mostrar um número. Espere uns 20 segundos e peça para a pessoa clicar no notch ou, em Macs sem notch, na aba da borda direita da tela, no meio da altura. Só aparecem os serviços abertos, no app ou no terminal, então abra antes cada um dos escolhidos. Cada um deve mostrar porcentagens.
+The last command must print a number. Wait about 20 seconds and ask the person to click the notch or, on Macs without one, the tab on the right edge of the screen, halfway down. Only services that are open appear, in the app or in the terminal, so open each of the chosen ones first. Each one must show percentages.
 
-| Mensagem no painel | O que fazer |
+| Message in the panel | What to do |
 |---|---|
-| Comando não encontrado | O CLI ou o `node` está fora das pastas do passo 2, ou falta `chmod +x` no script adicionado |
-| Sem resposta. Confira o login | Rode de novo o teste do serviço e refaça o login |
-| Nenhum limite informado | A conta não tem plano com limite, ou o formato do CLI mudou |
-| Resposta em formato inesperado | O formato mudou. Abra uma issue sem dados da conta |
-| Arquivo do Muse não encontrado | Veja [Conectar o Muse](#conectar-o-muse) |
-| Aguardando o Muse atualizar, ou o serviço | O limite renovou e a fonte ainda traz o número antigo |
+| Command not found | The CLI or `node` is outside the folders in step 2, or the added script needs `chmod +x` |
+| No response. Check your login | Run the service's test again and log in again |
+| No limits reported | The account has no plan with limits, or the CLI's format changed |
+| Unexpected response format | The format changed. Open an issue without any account data |
+| Muse file not found | See [Connect Muse](#connect-muse) |
+| Waiting for Muse, or the service, to update | The limit has reset and the source still has the old number |
 
-Para terminar, avise a pessoa que "Abrir ao iniciar o Mac" fica no botão direito da aba ou da ilha.
+To finish, tell the person that "Open at login" is in the right-click menu of the tab or the island.
 
-### Adicionar outro serviço
+### Add another service
 
-Cada arquivo executável em `~/.config/fuel` vira um serviço no painel. O nome do arquivo é o nome que aparece, e o id é esse nome em minúsculas. Se houver um app com o mesmo nome em `/Applications`, o ícone dele é usado e o serviço só aparece com ele aberto.
+Each executable file in `~/.config/fuel` becomes a service in the panel. The file name is the name shown, and the id is that name in lowercase. If there is an app with the same name in `/Applications`, its icon is used and the service only appears while that app is open.
 
-Com uns seis serviços o painel pode passar da altura da tela, então adicione só os que a pessoa acompanha.
+With about six services the panel can get taller than the screen, so add only the ones the person keeps an eye on.
 
-1. Construa a conexão a partir de uma destas fontes, nesta ordem: um comando do CLI oficial, um arquivo que o app já grava no Mac, ou uma tarefa programada no próprio app que grave o uso em um arquivo, como no [Muse](#conectar-o-muse). Não use cookies, tokens nem a sessão do navegador. Se nenhuma servir, diga à pessoa que esse serviço não dá para mostrar, e não invente números.
-2. Crie a pasta (`mkdir -p ~/.config/fuel`) e nela um script com o nome do serviço. A primeira linha é `#!/bin/zsh`, ou a do interpretador que usar. Ele precisa terminar em até 45 segundos, sair com código 0 e escrever só este JSON:
+1. Build the connection from one of these sources, in this order: a command from the official CLI, a file the app already writes on the Mac, or a scheduled task in the app itself that writes the usage to a file, as with [Muse](#connect-muse). Do not use cookies, tokens or the browser session. If none of them works, tell the person this service cannot be shown, and do not make up numbers.
+2. Create the folder (`mkdir -p ~/.config/fuel`) and, in it, a script named after the service. The first line is `#!/bin/zsh`, or the one for the interpreter you use. It must finish within 45 seconds, exit with code 0 and print only this JSON:
 
 ```json
-{"quotas": [{"label": "Semana", "remaining": 72, "resets_at": "2027-01-03T09:00:00-03:00"}]}
+{"quotas": [{"label": "Weekly", "remaining": 72, "resets_at": "2027-01-03T09:00:00-03:00"}]}
 ```
 
-- `label`: nome curto do limite. Até 4 ou 5 por serviço.
-- `remaining`: quanto **resta**, de 0 a 100. Se a fonte informa o que foi usado, faça 100 menos o valor.
-- `resets_at`: quando renova, em ISO 8601 com fuso e sem frações de segundo. Opcional.
+- `label`: short name of the limit. Up to 4 or 5 per service.
+- `remaining`: how much is **left**, from 0 to 100. If the source reports what was used, take 100 minus that value.
+- `resets_at`: when it resets, in ISO 8601 with a time zone and no fractions of a second. Optional.
 
-Se a fonte for um arquivo, saia com código 1 quando ele tiver mais de 2 horas. Assim o painel não mostra um número velho como atual.
+If the source is a file, exit with code 1 when it is more than 2 hours old. That way the panel does not show an old number as current.
 
-3. Dê permissão e teste no mesmo ambiente em que o Fuel vai rodar:
+3. Make it executable and test it in the same environment Fuel will use:
 
 ```bash
-chmod +x ~/.config/fuel/NomeDoServico
-env -i HOME="$HOME" USER="$USER" PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" ~/.config/fuel/NomeDoServico < /dev/null
+chmod +x ~/.config/fuel/ServiceName
+env -i HOME="$HOME" USER="$USER" PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" ~/.config/fuel/ServiceName < /dev/null
 ```
 
-4. Compare os números com os que o serviço mostra para a pessoa. Depois siga para [Mostrar só os serviços escolhidos](#4-mostrar-só-os-serviços-escolhidos), incluindo o id novo.
+4. Compare the numbers with the ones the service shows the person. Then go to [Show only the chosen services](#4-show-only-the-chosen-services), including the new id.
 
-### Conectar o Muse
+### Connect Muse
 
-O Muse não tem CLI. Quem grava o uso é o próprio Muse, por uma tarefa programada no app dele para Mac. Peça para a pessoa colar isto no Muse:
+Muse has no CLI. Muse itself records the usage, through a scheduled task in its Mac app. Ask the person to paste this into Muse:
 
-> Crie uma tarefa programada que, de hora em hora, grave o meu uso atual no arquivo ~/Developer/muse-quota/quota.json do meu Mac, neste formato: {"weekly_usage_percent": 19, "weekly_limit_resets_at": "2027-01-03T09:08:00-03:00", "updated_at": "2026-12-29T13:40:00-03:00"}. Use os valores reais, datas em ISO 8601 com fuso e sem frações de segundo. Grave uma vez agora.
+> Create a scheduled task that, every hour, writes my current usage to the file ~/Developer/muse-quota/quota.json on my Mac, in this format: {"weekly_usage_percent": 19, "weekly_limit_resets_at": "2027-01-03T09:08:00-03:00", "updated_at": "2026-12-29T13:40:00-03:00"}. Use the real values, and dates in ISO 8601 with a time zone and no fractions of a second. Write it once now.
 
-Depois repita o teste do passo 2. Se o arquivo ficar 2 horas ou mais sem atualizar, o painel mostra há quanto tempo.
+Then repeat the test from step 2. If the file goes 2 hours or more without an update, the panel shows how long ago it was.
 
-### Atualizar
+### Update
 
 ```bash
 git -C ~/Developer/fuel pull && ~/Developer/fuel/build.sh && pkill -x Fuel; env -i /usr/bin/open ~/Applications/Fuel.app
 ```
 
-### Remover
+### Remove
 
-Se "Abrir ao iniciar o Mac" estiver ligado, desligue antes no botão direito da aba ou da ilha.
+If "Open at login" is on, turn it off first in the right-click menu of the tab or the island.
 
 ```bash
 pkill -x Fuel; rm -rf ~/Applications/Fuel.app; defaults delete local.fuel
 ```
 
-Os serviços adicionados ficam em `~/.config/fuel`. Apague essa pasta também, se não for usar de novo.
+The services you added are in `~/.config/fuel`. Delete that folder too if you will not use it again.
 
 ---
 
-O Copilot é lido por um endereço interno do GitHub, sem documentação pública, e pode parar de funcionar sem aviso. O Fuel é um projeto independente, sem ligação com Anthropic, OpenAI, Google, GitHub ou Meta.
+Copilot is read through an internal GitHub endpoint with no public documentation, and it can stop working without notice. Fuel is an independent project, not affiliated with Anthropic, OpenAI, Google, GitHub or Meta.
