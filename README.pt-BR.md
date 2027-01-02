@@ -23,6 +23,8 @@ Grátis · Código aberto · macOS 13 ou mais novo
 
 Claude, Codex, Antigravity, Copilot, Muse, Muse Code, Grok e MiniMax já vêm prontos. Usa outro? O seu agente [adiciona](#adicionar-outro-serviço) na instalação.
 
+Muse Code, Grok e MiniMax são novos e ainda não foram testados com uma conta real. Se algum número parecer errado, [abra uma issue](https://github.com/bduarte10/fuel/issues).
+
 ## Instalar
 
 Abra o seu agente (Claude Code, Antigravity, Copilot CLI ou outro que rode comandos no Mac) e peça:
@@ -85,6 +87,8 @@ Estes já vêm prontos. Teste só os que ela citou. Para qualquer outro, veja [A
 | `muse-code` | `muse --help` e, só se ele listar o comando `usage`, `muse usage --json` | `allowance` tem `window` ou `weekly` | Instale com `brew install --cask muse-code`, ou atualize para a 1.4.13 ou mais nova, e peça para a pessoa rodar `muse login`. Não rode `muse usage` em versões antigas: elas podem enviar isso ao modelo como pergunta |
 | `grok` | `grok usage --json` | `status` é `ok` e `usedPercent` aparece | Precisa da versão 2. [Instale](https://docs.grok.com/build/whats-new) ou rode `grok update --channel unified`, e peça para a pessoa rodar `grok login` |
 | `minimax` | `mmx quota show --output json` | `model_remains` tem itens | [Instale](https://github.com/MiniMax-AI/cli) e peça para a pessoa rodar `mmx auth login` e escolher OAuth. Chave de API avulsa não tem esses limites |
+
+No `muse-code`, no `grok` e no `minimax`, que ainda não foram testados com uma conta real, compare também os números com os que o serviço mostra para a pessoa.
 
 O Fuel não herda o PATH nem as variáveis do seu shell. Rode cada teste no mesmo ambiente dele, com este começo:
 
